@@ -1,0 +1,6 @@
+{
+  "id": "/", "name": "Colchón", "short_name": "Colchón", "lang": "es-AR",
+  "start_url": "/", "scope": "/", "display": "standalone",
+  "background_color": "#FFF7E6", "theme_color": "#0E3B2E",
+  "icons": [{ "src": "/brand/app-icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

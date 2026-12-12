@@ -1,0 +1,112 @@
+import { useState, type FormEvent } from 'react';
+import { api, message, money, shortDate, useResource } from './client';
+import { PlannedPaymentCard } from './PlannedPaymentCard';
+import { PartPaymentDialog } from './PartPaymentDialog';
+import { Icon } from './icons';
+import { Modal, Notice } from './ui';
+import type { Currency, IncomingInvitation, InvitationState, PlannedPayment, PlanningStatus, SharedPlanning } from './types';
+
+export const invitationStatus: Record<InvitationState, string> = {
+  INVITED: 'Invitación pendiente', ACCEPTED: 'Invitación aceptada', DECLINED: 'Invitación rechazada',
+};
+
+export function SharePlanDialog({ payment, close, refresh }: { payment: PlannedPayment; close: () => void; refresh: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const current = payment.invitation;
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setError('');
+    try {
+      await api('/planning/payments/' + payment.id + '/share', { method: 'POST', data });
+      refresh();
+      close();
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function revoke() {
+    setBusy(true);
+    setError('');
+    try {
+      await api('/planning/payments/' + payment.id + '/share', { method: 'DELETE' });
+      refresh();
+      close();
+    } catch (error) { setError(message(error)); }
+    finally { setBusy(false); }
+  }
+
+  return <Modal title={'Compartir ' + payment.name} close={() => !busy && close()}>
+    {current ? <div className="form-stack">
+      <p>{invitationStatus[current.state]} para <strong>{current.recipientEmail}</strong>.</p>
+      {error && <p className="notice error" role="alert">{error}</p>}
+      <button className="button danger" disabled={busy} onClick={revoke}>Quitar acceso</button>
+    </div> : <form className="form-stack" onSubmit={send}>
+      <p>La otra persona verá la invitación en Planificar. Al aceptarla podrá ver este gasto, su descripción, el vencimiento y cuánto le toca.</p>
+      <label>Correo de su cuenta de Colchón<input name="email" type="email" required maxLength={254} autoFocus /></label>
+      {error && <p className="notice error" role="alert">{error}</p>}
+      <button className="button primary" disabled={busy}>{busy ? 'Guardando…' : 'Enviar invitación'}</button>
+    </form>}
+  </Modal>;
+}
+
+export function SharedPlanningPanel({ month, currency, today, revision, showMonth }: {
+  month: string; currency: Currency; today: string; revision: number; showMonth: (month: string, currency: Currency) => void;
+}) {
+  const [localRevision, setLocalRevision] = useState(0);
+  const reload = () => setLocalRevision(value => value + 1);
+  const resource = useResource<SharedPlanning>('/planning/shared?month=' + month, revision + localRevision);
+  const [busy, setBusy] = useState('');
+  const [paymentStatus, setPaymentStatus] = useState<SharedPlanning['accepted'][number]>();
+
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const accepted = resource?.data?.accepted.filter(item => item.currency === currency) ?? [];
+
+  async function respond(item: IncomingInvitation, accept: boolean) {
+    setBusy(item.id);
+    setFeedback(undefined);
+    try {
+      await api('/planning/shared/' + item.id + '/respond', { method: 'POST', data: { accept } });
+      setFeedback({ text: accept ? 'Invitación aceptada.' : 'Invitación rechazada.' });
+      if (accept) showMonth(item.dueDate.slice(0, 7), item.currency);
+      reload();
+    } catch (error) { setFeedback({ text: message(error), error: true }); }
+    finally { setBusy(''); }
+  }
+
+  return <section className="panel tile-panel shared-planning">
+    <header className="section-head"><h2><Icon name="share" size={19} /> Compartidos conmigo</h2></header>
+    {!resource?.data ? <Notice error={resource?.error} retry={reload} /> : <>
+      {resource.data.invitations.length > 0 && <>
+        <h3>Invitaciones</h3>
+        <ul>{resource.data.invitations.map(item => <li className="incoming-invitation" key={item.id}>
+          <span><strong>{item.name}</strong><small>Invitación de {item.senderName} · Vence el {shortDate(item.dueDate)}</small></span>
+          <div className="planned-actions">
+            <button className="button neutral" disabled={Boolean(busy)} onClick={() => respond(item, false)}>Rechazar<span className="sr-only"> {item.name}</span></button>
+            <button className="button primary" disabled={Boolean(busy)} onClick={() => respond(item, true)}>Aceptar<span className="sr-only"> {item.name}</span></button>
+          </div>
+        </li>)}</ul>
+      </>}
+      {accepted.length ? <ul className="payment-card-list">{accepted.map(item => {
+        const cancelled = item.ownerStatus === 'CANCELLED';
+        const outstanding: PlanningStatus = item.dueDate < today ? 'OVERDUE' : 'PENDING';
+        return <PlannedPaymentCard key={item.id} name={item.name} description={item.description}
+          currency={item.currency} dueDate={item.dueDate} totalMinor={item.totalMinor}
+          parts={[
+            { label: 'Mi parte', amountMinor: item.shareMinor, status: cancelled ? 'CANCELLED' : item.otherPaidDate ? 'PAID' : outstanding, paidDate: item.otherPaidDate },
+            { label: item.senderName, amountMinor: item.totalMinor - item.shareMinor, status: item.ownerStatus === 'PENDING' ? outstanding : item.ownerStatus, paidDate: item.ownerPaidDate },
+          ]}
+          actions={!cancelled && <button className="button neutral" onClick={() => setPaymentStatus(item)}>
+            {item.otherPaidDate ? 'Cambiar estado de mi parte' : 'Marcar mi parte como pagada'}<span className="sr-only"> de {item.name}</span>
+          </button>} />;
+      })}</ul> : <p className="muted">No hay gastos compartidos con vos en este mes y moneda.</p>}
+    </>}
+    {paymentStatus && <PartPaymentDialog name={paymentStatus.name}
+      path={'/planning/shared/' + paymentStatus.id + '/my-payment'} paidDate={paymentStatus.otherPaidDate}
+      today={today} own close={() => setPaymentStatus(undefined)} done={() => { setPaymentStatus(undefined); reload(); }} />}
+    {feedback && <p className={'notice' + (feedback.error ? ' error' : '')} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+  </section>;
+}

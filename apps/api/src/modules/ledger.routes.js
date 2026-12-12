@@ -1,0 +1,86 @@
+import { Router } from 'express';
+import mongoose from 'mongoose';
+import { z } from 'zod';
+import { FinancialAccount, Category, Transaction } from '../models/index.js';
+import { ApiError, validate } from '../middleware/errors.js';
+import { accountView, categoryView, changeMovement, createMovement, dashboard, movementView } from '../services/ledger.js';
+import { audit } from '../services/security.js';
+import { account, category, categoryIcon, CURRENCY, ID, KIND, MONTH, movement, newMovement } from './validation.js';
+
+const context = req => ({ spaceId: req.space._id, userId: req.user.id });
+const pageSize = 50;
+
+export function ledgerRoutes(sessions) {
+  const router = Router();
+  router.use(sessions.authenticate);
+  router.get('/dashboard', async (req, res) => {
+    const { month, currency } = validate(z.strictObject({ month: MONTH, currency: CURRENCY }), req.query);
+    res.json(await dashboard(req.space._id, currency, month));
+  });
+  router.get('/accounts', async (req, res) => {
+    const items = await FinancialAccount.find({ spaceId: req.space.id }).sort({ name: 1 }).limit(250);
+    res.json(items.map(accountView));
+  });
+  router.post('/accounts', async (req, res) => {
+    const input = validate(account, req.body);
+    const result = await mongoose.connection.transaction(async session => {
+      const [record] = await FinancialAccount.create([{ ...input, spaceId: req.space.id }], { session });
+      await audit(session, req.user.id, req.space.id, 'accounts:create', record.id);
+      return accountView(record);
+    });
+    res.status(201).json(result);
+  });
+  router.get('/categories', async (req, res) => {
+    const items = await Category.find({ spaceId: req.space.id }).sort({ name: 1 }).limit(500);
+    res.json(items.map(categoryView));
+  });
+  router.post('/categories', async (req, res) => {
+    const input = validate(category, req.body);
+    const result = await mongoose.connection.transaction(async session => {
+      const [record] = await Category.create([{ ...input, spaceId: req.space.id }], { session });
+      await audit(session, req.user.id, req.space.id, 'categories:create', record.id);
+      return categoryView(record);
+    });
+    res.status(201).json(result);
+  });
+  router.patch('/categories/:id', async (req, res) => {
+    const id = validate(ID, req.params.id);
+    const input = validate(categoryIcon, req.body);
+    const updated = await mongoose.connection.transaction(async session => {
+      const record = await Category.findOneAndUpdate(
+        { _id: id, spaceId: req.space.id }, input, { session, returnDocument: 'after' }
+      );
+      if (!record) throw new ApiError(404, 'NOT_FOUND', 'La categoría no está disponible.');
+      await audit(session, req.user.id, req.space.id, 'categories:update_icon', record.id);
+      return categoryView(record);
+    });
+    res.json(updated);
+  });
+  router.get('/transactions', async (req, res) => {
+    const query = validate(z.strictObject({
+      currency: CURRENCY.optional(), month: MONTH.optional(), kind: KIND.optional(),
+      accountId: ID.optional(), categoryId: ID.optional(),
+      beforeId: ID.optional(), beforeDate: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).optional(),
+    }).refine(value => Boolean(value.beforeId) === Boolean(value.beforeDate)), req.query);
+    const filter = { spaceId: req.space.id, deletedAt: null };
+    for (const key of ['currency', 'kind', 'accountId', 'categoryId']) if (query[key]) filter[key] = query[key];
+    if (query.month) filter.date = { $regex: '^' + query.month + '-' };
+    if (query.beforeId) {
+      filter.$or = [{ date: { $lt: query.beforeDate } }, { date: query.beforeDate, _id: { $lt: query.beforeId } }];
+    }
+    const records = await Transaction.find(filter).sort({ date: -1, _id: -1 }).limit(pageSize + 1);
+    const items = records.slice(0, pageSize).map(movementView);
+    res.json({ items, next: records.length > pageSize ? { id: items.at(-1).id, date: items.at(-1).date } : null });
+  });
+  router.post('/transactions', async (req, res) => {
+    res.status(201).json(await createMovement(context(req), validate(newMovement, req.body)));
+  });
+  router.patch('/transactions/:id', async (req, res) => {
+    res.json(await changeMovement(context(req), validate(ID, req.params.id), validate(movement, req.body)));
+  });
+  router.delete('/transactions/:id', async (req, res) => {
+    await changeMovement(context(req), validate(ID, req.params.id), null);
+    res.sendStatus(204);
+  });
+  return router;
+}

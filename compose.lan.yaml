@@ -1,0 +1,6 @@
+services:
+  app:
+    environment:
+      APP_LAN_ORIGIN: "http://${COLCHON_LAN_IP:?Configurá COLCHON_LAN_IP}:3000"
+    ports:
+      - "${COLCHON_LAN_IP:?Configurá COLCHON_LAN_IP}:3000:3000"

@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import mongoose from 'mongoose';
+import { createApp } from '../app.js';
+import { AuditLog, Session, models } from '../models/index.js';
+import { dateInZone } from '../services/planning.js';
+
+const uri = process.env.MONGODB_TEST_URI;
+const skip = uri ? false : 'MONGODB_TEST_URI is required for MongoDB integration tests';
+
+test('personal ledger performs real writes, isolates private data and revokes sessions', { skip }, async t => {
+  if (!/\/colchon[-_]test[-_a-zA-Z0-9]*(\?|$)/.test(uri)) throw new Error('Use a disposable colchon-test database.');
+  await mongoose.connect(uri, { dbName: 'colchon-test-' + randomUUID(), serverSelectionTimeoutMS: 5000 });
+  t.after(async () => {
+    await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  });
+  await Promise.all(models.map(model => model.init()));
+  const origin = 'http://localhost:5173';
+  const server = createApp({ origin, production: false, trustProxy: false }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const root = 'http://127.0.0.1:' + server.address().port + '/api';
+  const request = (path, method = 'GET', data, cookie, override = {}) => fetch(root + path, {
+    method, headers: { Origin: origin, 'X-Colchon-Request': '1', 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...override },
+    body: data === undefined ? undefined : JSON.stringify(data)
+  });
+  const password = 'Synthetic-privacy-test-123';
+  const firstUser = { name: 'Primera', email: 'first@example.test', password };
+  const secondUser = { name: 'Segunda', email: 'second@example.test', password };
+  const register = async user => {
+    const response = await request('/auth/register', 'POST', user);
+    assert.equal(response.status, 201);
+    const cookie = response.headers.get('set-cookie');
+    assert.match(cookie, /HttpOnly/);
+    return cookie.split(';')[0];
+  };
+  const first = await register(firstUser);
+  const second = await register(secondUser);
+  const [account] = await (await request('/accounts', 'GET', undefined, first)).json();
+  const categories = await (await request('/categories', 'GET', undefined, first)).json();
+  const expense = categories.find(category => category.kind === 'EXPENSE');
+  const income = categories.find(category => category.kind === 'INCOME');
+  assert.equal(categories.find(item => item.name === 'Supermercado')?.icon, 'cart');
+  const categoryResponse = await request('/categories', 'POST', { name: 'Mascotas', kind: 'EXPENSE', icon: 'pet' }, first);
+  assert.equal(categoryResponse.status, 201);
+  const ownCategory = await categoryResponse.json();
+  assert.equal(ownCategory.icon, 'pet');
+  const iconPath = '/categories/' + ownCategory.id;
+  assert.equal((await request(iconPath, 'PATCH', { icon: 'gift' }, second)).status, 404);
+  assert.equal((await request(iconPath, 'PATCH', { icon: 'unsupported' }, first)).status, 400);
+  assert.equal((await request(iconPath, 'PATCH', { icon: 'gift', kind: 'INCOME' }, first)).status, 400);
+  const changedCategory = await request(iconPath, 'PATCH', { icon: 'gift' }, first);
+  assert.equal(changedCategory.status, 200);
+  assert.deepEqual(await changedCategory.json(), { ...ownCategory, icon: 'gift' });
+
+  const draft = { requestId: randomUUID(), kind: 'EXPENSE', accountId: account.id, categoryId: expense.id, date: '2026-12-02', amountMinor: 1250000, description: 'Fixture' };
+  assert.equal((await request('/transactions', 'POST', draft, first, { Origin: 'https://example.test' })).status, 403);
+  assert.equal((await request('/transactions', 'POST', draft, second)).status, 404);
+  assert.equal((await request('/transactions', 'POST', { ...draft, accountId: { '$eq': account.id } }, first)).status, 400);
+
+  const concurrent = await Promise.all(Array.from({ length: 4 }, () => request('/transactions', 'POST', draft, first)));
+  assert.deepEqual(concurrent.map(response => response.status), [201, 201, 201, 201]);
+  const saved = await Promise.all(concurrent.map(response => response.json()));
+  assert.equal(new Set(saved.map(item => item.id)).size, 1);
+  assert.equal(await AuditLog.countDocuments({ action: 'transactions:create' }), 1);
+  assert.equal((await request('/transactions', 'POST', { ...draft, amountMinor: 1 }, first)).status, 409);
+  const { requestId, ...change } = draft;
+  assert.equal((await request('/transactions/' + saved[0].id, 'PATCH', change, second)).status, 404);
+  assert.equal((await request('/transactions/' + saved[0].id, 'DELETE', undefined, second)).status, 404);
+  assert.equal((await (await request('/transactions', 'GET', undefined, second)).json()).items.length, 0);
+  assert.equal((await request('/transactions', 'POST', { ...draft, requestId: randomUUID(), kind: 'INCOME', categoryId: income.id, amountMinor: 2500000 }, first)).status, 201);
+  const summary = await (await request('/dashboard?month=2026-12&currency=ARS', 'GET', undefined, first)).json();
+  assert.equal(summary.balance, '1250000');
+  assert.equal(summary.income, '2500000');
+  assert.equal(summary.expense, '1250000');
+  assert.equal((await request('/transactions/' + saved[0].id, 'DELETE', undefined, first)).status, 204);
+  const afterDelete = await (await request('/dashboard?month=2026-12&currency=ARS', 'GET', undefined, first)).json();
+  assert.equal(afterDelete.balance, '2500000');
+  assert.equal(afterDelete.recent.length, 1);
+
+  const today = dateInZone('America/Argentina/Buenos_Aires');
+  const month = today.slice(0, 7);
+  const plan = {
+    name: 'Alquiler compartido', currency: 'ARS', totalMinor: 85000001, shared: true,
+    payWith: 'Fixture', dueDate: today, reminderDays: 3
+  };
+  const newPlan = await request('/planning/payments', 'POST', plan, first);
+  assert.equal(newPlan.status, 201);
+  const planned = await newPlan.json();
+  assert.equal(planned.shareMinor, 42500001);
+  assert.equal(planned.status, 'PENDING');
+  assert.equal(planned.splitMode, 'EQUAL');
+  assert.equal(planned.description, '');
+  const customPlan = {
+    ...plan, name: 'Gasto para un mes futuro', description: 'Expensas y cochera',
+    dueDate: '2099-01-08', otherMinor: 2000000,
+  };
+  assert.equal((await request('/planning/payments', 'POST', { ...customPlan, otherMinor: plan.totalMinor }, first)).status, 400);
+  assert.equal((await request('/planning/payments', 'POST', { ...customPlan, shared: false }, first)).status, 400);
+  const customResult = await request('/planning/payments', 'POST', customPlan, first);
+  assert.equal(customResult.status, 201);
+  const custom = await customResult.json();
+  assert.equal(custom.description, 'Expensas y cochera');
+  assert.equal(custom.splitMode, 'CUSTOM');
+  assert.equal(custom.shareMinor, customPlan.totalMinor - customPlan.otherMinor);
+  let months = await (await request('/planning/months', 'GET', undefined, first)).json();
+  assert.ok(months.some(entry => entry.month === '2099-01' && entry.currencies.includes('ARS')));
+  months = await (await request('/planning/months', 'GET', undefined, second)).json();
+  assert.deepEqual(months, []);
+  const alertList = await (await request('/planning/alerts', 'GET', undefined, first)).json();
+  assert.equal(alertList.items[0].id, planned.id);
+  assert.equal((await (await request('/planning/alerts', 'GET', undefined, second)).json()).total, 0);
+  const secondList = await (await request('/planning/payments?month=' + month, 'GET', undefined, second)).json();
+  assert.deepEqual(secondList, []);
+  const planPath = '/planning/payments/' + planned.id;
+  assert.equal((await request(planPath, 'PATCH', plan, second)).status, 404);
+  assert.equal((await request(planPath, 'DELETE', undefined, second)).status, 404);
+
+  const sharePath = planPath + '/share';
+  assert.equal((await request(sharePath, 'POST', { email: firstUser.email }, second)).status, 404);
+  assert.equal((await request(sharePath, 'POST', { email: firstUser.email }, first)).status, 400);
+  assert.equal((await request(sharePath, 'POST', { email: secondUser.email }, first)).status, 201);
+  const sharedPath = '/planning/shared?month=' + month;
+  const recipient = await (await request(sharedPath, 'GET', undefined, second)).json();
+  assert.equal(recipient.invitations[0].name, plan.name);
+  assert.equal(recipient.invitations[0].senderName, firstUser.name);
+  assert.deepEqual(recipient.accepted, []);
+  assert.equal(recipient.invitations[0].shareMinor, undefined);
+  const responsePath = '/planning/shared/' + recipient.invitations[0].id + '/respond';
+  const myPartPath = '/planning/shared/' + recipient.invitations[0].id + '/my-payment';
+  const otherPartPath = planPath + '/other-payment';
+  assert.equal((await request(myPartPath, 'PATCH', { date: today }, second)).status, 404);
+  assert.equal((await request(responsePath, 'POST', { accept: true }, first)).status, 404);
+  assert.equal((await request(responsePath, 'POST', { accept: true }, second)).status, 204);
+  assert.equal((await request(planPath, 'PATCH', { ...plan, shared: false }, first)).status, 409);
+  const accepted = await (await request(sharedPath, 'GET', undefined, second)).json();
+  assert.deepEqual(accepted.invitations, []);
+  assert.equal(accepted.accepted[0].shareMinor, 42500000);
+  assert.equal(accepted.accepted[0].accountId, undefined);
+  assert.equal(accepted.accepted[0].transactionId, undefined);
+  assert.equal((await request(myPartPath, 'PATCH', { date: today }, first)).status, 404);
+  assert.equal((await request(otherPartPath, 'PATCH', { date: today }, second)).status, 404);
+  assert.equal((await request(myPartPath, 'PATCH', { date: today }, second)).status, 204);
+  const paidPartView = await (await request(sharedPath, 'GET', undefined, second)).json();
+  assert.equal(paidPartView.accepted[0].otherPaidDate, today);
+  assert.equal(paidPartView.accepted[0].ownerStatus, 'PENDING');
+  assert.equal((await request(planPath, 'PATCH', { ...plan, totalMinor: 90000000 }, first)).status, 409);
+  assert.equal((await request(planPath, 'DELETE', undefined, first)).status, 409);
+  assert.equal((await request(otherPartPath, 'PATCH', { date: null }, first)).status, 204);
+  const corrected = await (await request(sharedPath, 'GET', undefined, second)).json();
+  assert.equal(corrected.accepted[0].otherPaidDate, undefined);
+  months = await (await request('/planning/months', 'GET', undefined, second)).json();
+  assert.deepEqual(months, [{ month, currencies: ['ARS'] }]);
+  const differentMonth = month === '2025-01' ? '2025-02' : '2025-01';
+  assert.deepEqual((await (await request('/planning/shared?month=' + differentMonth, 'GET', undefined, second)).json()).accepted, []);
+  assert.equal((await request(sharePath, 'DELETE', undefined, second)).status, 404);
+  assert.equal((await request(sharePath, 'DELETE', undefined, first)).status, 204);
+  assert.equal((await request(myPartPath, 'PATCH', { date: today }, second)).status, 404);
+  assert.deepEqual((await (await request(sharedPath, 'GET', undefined, second)).json()).accepted, []);
+
+  const beforePayment = await (await request('/transactions?month=' + month, 'GET', undefined, first)).json();
+  assert.ok(beforePayment.items.every(item => item.description !== plan.name));
+  const actual = { accountId: account.id, categoryId: expense.id, date: today };
+  assert.equal((await request(planPath + '/pay', 'POST', actual, second)).status, 404);
+  const wrongCurrency = await request('/planning/payments', 'POST', { ...plan, currency: 'USD' }, first);
+  const wrongPlan = await wrongCurrency.json();
+  assert.equal((await request('/planning/payments/' + wrongPlan.id + '/pay', 'POST', actual, first)).status, 400);
+  assert.equal((await request('/planning/payments/' + wrongPlan.id, 'DELETE', undefined, first)).status, 204);
+  const paid = await Promise.all(Array.from({ length: 3 }, () => request(planPath + '/pay', 'POST', actual, first)));
+  assert.deepEqual(paid.map(response => response.status), [200, 200, 200]);
+  const afterPayment = await (await request('/transactions?month=' + month, 'GET', undefined, first)).json();
+  const linked = afterPayment.items.filter(item => item.plannedPaymentId === planned.id);
+  assert.equal(linked.length, 1);
+  assert.equal(linked[0].amountMinor, 42500001);
+  assert.equal((await request('/transactions/' + linked[0].id, 'DELETE', undefined, first)).status, 409);
+  assert.equal(await AuditLog.countDocuments({ action: 'planning:mark_paid' }), 1);
+  assert.equal((await request(otherPartPath, 'PATCH', { date: today }, first)).status, 204);
+  const afterBoth = await (await request('/planning/payments?month=' + month, 'GET', undefined, first)).json();
+  const settled = afterBoth.find(item => item.id === planned.id);
+  assert.equal(settled.status, 'PAID');
+  assert.equal(settled.otherPaidDate, today);
+  assert.equal((await (await request('/transactions?month=' + month, 'GET', undefined, first)).json()).items.filter(item => item.plannedPaymentId === planned.id).length, 1);
+  assert.equal((await (await request('/planning/alerts', 'GET', undefined, first)).json()).total, 0);
+  assert.equal((await request(planPath, 'PATCH', plan, first)).status, 409);
+
+  const login = await request('/auth/login', 'POST', { email: firstUser.email, password }, first);
+  assert.equal(login.status, 200);
+  const rotated = login.headers.get('set-cookie').split(';')[0];
+  assert.notEqual(rotated, first);
+  assert.equal((await request('/auth/me', 'GET', undefined, first)).status, 401);
+  assert.equal((await request('/auth/me', 'GET', undefined, rotated)).status, 200);
+  const [otherSession] = await (await request('/auth/sessions', 'GET', undefined, second)).json();
+  assert.equal((await request('/auth/sessions/' + otherSession.id, 'DELETE', undefined, rotated)).status, 404);
+  await Session.updateOne({ _id: otherSession.id }, { expiresAt: new Date(0) });
+  assert.equal((await request('/auth/me', 'GET', undefined, second)).status, 401);
+  assert.equal((await request('/auth/logout', 'POST', {}, rotated)).status, 204);
+  assert.equal((await request('/auth/me', 'GET', undefined, rotated)).status, 401);
+});
