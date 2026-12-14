@@ -6,3 +6,5 @@
 - GitHub Actions ejecuta build, auditoría, integración y Playwright. Los resultados de Playwright se adjuntan en fallos.
 
 La integración verifica persistencia real, separación entre usuarios, referencias cruzadas, CSRF, rechazo de estructuras NoSQL, concurrencia idempotente, saldo, revocación y vencimiento. Playwright cubre alta, carga de ingreso y gasto, logout, login, navegación móvil y borrado. Las pruebas de planificación cubren división 50/50, fechas de aviso, separación entre usuarios, persistencia y confirmación concurrente. Las invitaciones de planificación tienen pruebas de visibilidad, aceptación, revocación y un recorrido de navegador con dos usuarios y navegación entre meses. Tarjetas e importación corresponden a sus fases.
+
+El servidor de Playwright permite más solicitudes por minuto porque todas las cuentas de la suite comparten localhost. Los límites de desarrollo y producción conservan su configuración. Las pruebas de tarjetas verifican el registro manual, el vínculo a gastos ya creados y el descuento único al registrar el pago.

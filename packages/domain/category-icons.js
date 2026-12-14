@@ -15,3 +15,13 @@ const INITIAL_ICONS = Object.freeze({
 export function defaultCategoryIcon(name) {
   return Object.hasOwn(INITIAL_ICONS, name) ? INITIAL_ICONS[name] : 'category';
 }
+
+export const ACCOUNT_ICONS = Object.freeze(/** @type {const} */ ([
+  'wallet', 'cash', 'bank', 'card', 'phone', 'piggy', 'salary', 'home',
+]));
+
+const ACCOUNT_DEFAULTS = Object.freeze({ CASH: 'cash', BANK: 'bank', WALLET: 'wallet', OTHER: 'wallet' });
+
+export function defaultAccountIcon(kind) {
+  return Object.hasOwn(ACCOUNT_DEFAULTS, kind) ? ACCOUNT_DEFAULTS[kind] : 'wallet';
+}

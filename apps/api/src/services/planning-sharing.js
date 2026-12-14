@@ -1,37 +1,11 @@
 import mongoose from 'mongoose';
-import { PlannedPayment, PlanningShare, User } from '../models/index.js';
+import { PlannedPayment, PlanningShare } from '../models/index.js';
 import { ApiError } from '../middleware/errors.js';
 import { MONTHLY_PAYMENT_LIMIT, paymentsInMonth } from './planning.js';
 import { audit } from './security.js';
 
 const unavailable = () => new ApiError(404, 'NOT_FOUND', 'La invitación o el gasto no están disponibles.');
-export const shareForOwner = item => ({ recipientEmail: item.recipientEmail, state: item.state });
-
-export async function invite({ spaceId, userId, email, name }, paymentId, recipientEmail) {
-  if (email === recipientEmail) throw new ApiError(400, 'SELF_INVITE', 'Ingresá el correo de la otra persona.');
-  return mongoose.connection.transaction(async session => {
-    // Updating the payment serializes invitations with changes to the split.
-    const payment = await PlannedPayment.findOneAndUpdate(
-      { _id: paymentId, spaceId }, { $inc: { sharingRevision: 1 } }, { session },
-    );
-    if (!payment) throw unavailable();
-    if (!payment.shared || payment.state === 'CANCELLED') {
-      throw new ApiError(409, 'SHARE_UNAVAILABLE', 'Para invitar a alguien, el gasto tiene que estar dividido y vigente.');
-    }
-    const existing = await PlanningShare.findOne({ spaceId, paymentId }).session(session);
-    if (existing) {
-      if (existing.recipientEmail === recipientEmail && existing.state !== 'DECLINED') return shareForOwner(existing);
-      throw new ApiError(409, 'SHARE_EXISTS', 'Quitá la invitación anterior para invitar de nuevo.');
-    }
-    const recipient = await User.findOne({ email: recipientEmail }).select('_id').session(session);
-    if (!recipient) throw new ApiError(404, 'INVITE_UNAVAILABLE', 'Revisá que el correo coincida con la cuenta de Colchón de la otra persona.');
-    const [share] = await PlanningShare.create([{
-      spaceId, paymentId, senderName: name, recipientEmail, recipientId: recipient._id, state: 'INVITED',
-    }], { session });
-    await audit(session, userId, spaceId, 'planning:invite', share.id);
-    return shareForOwner(share);
-  });
-}
+export { invite, shareForOwner } from './planning-invitations.js';
 
 export async function revokeShare({ spaceId, userId }, paymentId) {
   return mongoose.connection.transaction(async session => {
@@ -107,7 +81,7 @@ export async function getSharedPlanning(recipientId, month) {
         { $project: projection },
       ],
       accepted: [
-        { $match: { state: 'ACCEPTED', 'payment.dueDate': paymentsInMonth(month).dueDate } },
+        { $match: { state: 'ACCEPTED', ...(month ? { 'payment.dueDate': paymentsInMonth(month).dueDate } : {}) } },
         { $sort: { 'payment.dueDate': 1, _id: 1 } },
         { $limit: MONTHLY_PAYMENT_LIMIT },
         { $project: {
@@ -117,10 +91,29 @@ export async function getSharedPlanning(recipientId, month) {
           shareMinor: { $subtract: ['$payment.totalMinor', '$payment.shareMinor'] },
           ownerStatus: '$payment.state',
           ownerPaidDate: '$payment.paidDate',
+          ownerPaidMinor: { $ifNull: ['$payment.paidMinor', { $cond: [{ $eq: ['$payment.state', 'PAID'] }, '$payment.shareMinor', 0] }] },
+          otherPaidMinor: { $ifNull: ['$payment.otherPaidMinor', { $cond: [
+            { $ifNull: ['$payment.otherPaidDate', false] }, { $subtract: ['$payment.totalMinor', '$payment.shareMinor'] }, 0,
+          ] }] },
           otherPaidDate: '$payment.otherPaidDate',
+          otherLedgerPaidMinor: { $ifNull: ['$payment.otherLedgerPaidMinor', 0] },
         } },
       ],
     } },
   ]);
   return result ?? { invitations: [], accepted: [] };
+}
+
+export function getSentPlanning(spaceId, month) {
+  return PlanningShare.aggregate([
+    { $match: { spaceId } },
+    ...joinedPayment,
+    ...(month ? [{ $match: { 'payment.dueDate': paymentsInMonth(month).dueDate } }] : []),
+    { $sort: { 'payment.dueDate': 1, _id: 1 } },
+    { $limit: MONTHLY_PAYMENT_LIMIT },
+    { $project: {
+      _id: 0, id: '$_id', paymentId: 1, recipientEmail: 1, state: 1,
+      name: '$payment.name', dueDate: '$payment.dueDate', currency: '$payment.currency',
+    } },
+  ]);
 }

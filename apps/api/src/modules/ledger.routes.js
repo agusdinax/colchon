@@ -3,12 +3,13 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { FinancialAccount, Category, Transaction } from '../models/index.js';
 import { ApiError, validate } from '../middleware/errors.js';
-import { accountView, categoryView, changeMovement, createMovement, dashboard, movementView } from '../services/ledger.js';
+import { accountView, categoryView, changeMovement, createMovement, dashboard, listAccountBalances, movementView } from '../services/ledger.js';
 import { audit } from '../services/security.js';
-import { account, category, categoryIcon, CURRENCY, ID, KIND, MONTH, movement, newMovement } from './validation.js';
+import { account, accountIcon, category, categoryIcon, CURRENCY, ID, KIND, MONTH, movement, newMovement } from './validation.js';
 
 const context = req => ({ spaceId: req.space._id, userId: req.user.id });
 const pageSize = 50;
+const accountLimit = 250;
 
 export function ledgerRoutes(sessions) {
   const router = Router();
@@ -18,8 +19,11 @@ export function ledgerRoutes(sessions) {
     res.json(await dashboard(req.space._id, currency, month));
   });
   router.get('/accounts', async (req, res) => {
-    const items = await FinancialAccount.find({ spaceId: req.space.id }).sort({ name: 1 }).limit(250);
+    const items = await FinancialAccount.find({ spaceId: req.space.id }).sort({ name: 1 }).limit(accountLimit);
     res.json(items.map(accountView));
+  });
+  router.get('/accounts/balances', async (req, res) => {
+    res.json(await listAccountBalances(req.space._id, accountLimit));
   });
   router.post('/accounts', async (req, res) => {
     const input = validate(account, req.body);
@@ -29,6 +33,19 @@ export function ledgerRoutes(sessions) {
       return accountView(record);
     });
     res.status(201).json(result);
+  });
+  router.patch('/accounts/:id', async (req, res) => {
+    const id = validate(ID, req.params.id);
+    const input = validate(accountIcon, req.body);
+    const updated = await mongoose.connection.transaction(async session => {
+      const record = await FinancialAccount.findOneAndUpdate(
+        { _id: id, spaceId: req.space.id }, input, { session, returnDocument: 'after' }
+      );
+      if (!record) throw new ApiError(404, 'NOT_FOUND', 'La cuenta no está disponible.');
+      await audit(session, req.user.id, req.space.id, 'accounts:update_icon', record.id);
+      return accountView(record);
+    });
+    res.json(updated);
   });
   router.get('/categories', async (req, res) => {
     const items = await Category.find({ spaceId: req.space.id }).sort({ name: 1 }).limit(500);

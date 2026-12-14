@@ -1,0 +1,60 @@
+import { expect, test } from '@playwright/test';
+import { randomUUID } from 'node:crypto';
+
+test('actualiza el saldo de la cuenta y permite cambiar su icono', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Creá tu cuenta' }).click();
+  await page.getByLabel('Nombre', { exact: true }).fill('Agus');
+  await page.getByLabel('Correo electrónico').fill(randomUUID() + '@example.test');
+  await page.getByLabel('Contraseña').fill('Synthetic-accounts-2026');
+  await page.getByRole('button', { name: 'Crear cuenta' }).click();
+  await page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Cuentas' }).click();
+  const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Efectivo' }) });
+  const balance = card.locator('.account-card-balance');
+  await expect(balance).toContainText('$0');
+
+  await page.getByRole('button', { name: 'Nuevo movimiento' }).click();
+  await page.getByRole('button', { name: 'Ingreso', exact: true }).click();
+  await page.getByLabel('Importe ARS').fill('25000');
+  await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Sueldo' });
+  await page.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(balance).toContainText('$25.000');
+
+  await page.getByRole('button', { name: 'Cambiar icono de Efectivo' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Ahorros', { exact: true }).click();
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(card.locator('[data-icon="piggy"]')).toBeVisible();
+  await expect(balance).toContainText('$25.000');
+
+  await page.getByRole('button', { name: 'Nuevo movimiento' }).click();
+  await page.getByLabel('Importe ARS').fill('12500');
+  await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Supermercado' });
+  await page.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(balance).toContainText('$12.500');
+  await page.reload();
+  await expect(card.locator('[data-icon="piggy"]')).toBeVisible();
+  await expect(balance).toContainText('$12.500');
+
+  await page.getByRole('button', { name: 'Nueva cuenta' }).click();
+  await dialog.getByLabel('Nombre', { exact: true }).fill('Banco de prueba');
+  await dialog.locator('select[name="kind"]').selectOption('BANK');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Banco de prueba' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Nuevo movimiento' }).click();
+  await page.getByLabel('Importe ARS').fill('2750');
+  await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Supermercado' });
+  await page.getByLabel('Cuenta', { exact: true }).selectOption({ label: 'Banco de prueba · ARS' });
+  await page.getByLabel('Descripción').fill('Compra desde banco');
+  await page.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(dialog).not.toBeVisible();
+
+  const navigation = page.getByRole('navigation', { name: 'Principal' });
+  await navigation.getByRole('link', { name: 'Movimientos' }).click();
+  await expect(page.getByRole('button', { name: 'Editar Compra desde banco' })).toHaveAccessibleDescription('Desde Banco de prueba');
+  await expect(page.getByRole('button', { name: 'Editar Sueldo' })).toHaveAccessibleDescription('Ingresó en Efectivo');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await navigation.getByRole('link', { name: 'Inicio' }).click();
+  await expect(page.getByRole('button', { name: 'Editar Compra desde banco' }).getByText('Desde Banco de prueba')).toBeVisible();
+});

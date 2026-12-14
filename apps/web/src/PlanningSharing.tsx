@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { api, message, money, shortDate, useResource } from './client';
 import { PlannedPaymentCard } from './PlannedPaymentCard';
-import { PartPaymentDialog } from './PartPaymentDialog';
+import { PaymentHistory } from './PaymentHistory';
+import { PayForm } from './PayForm';
 import { Icon } from './icons';
 import { Modal, Notice } from './ui';
-import type { Currency, IncomingInvitation, InvitationState, PlannedPayment, PlanningStatus, SharedPlanning } from './types';
+import type { Account, Category, Currency, IncomingInvitation, InvitationState, PlannedPayment, PlanningStatus, SharedPlanning } from './types';
 
 export const invitationStatus: Record<InvitationState, string> = {
   INVITED: 'Invitación pendiente', ACCEPTED: 'Invitación aceptada', DECLINED: 'Invitación rechazada',
@@ -53,17 +54,20 @@ export function SharePlanDialog({ payment, close, refresh }: { payment: PlannedP
   </Modal>;
 }
 
-export function SharedPlanningPanel({ month, currency, today, revision, showMonth }: {
-  month: string; currency: Currency; today: string; revision: number; showMonth: (month: string, currency: Currency) => void;
+export function SharedPlanningPanel({ today, revision, accounts, categories, refreshSummary, showMonth }: {
+  today: string; revision: number; accounts: Account[]; categories: Category[]; refreshSummary: () => void; showMonth: (month: string, currency: Currency, paymentId?: string) => void;
 }) {
   const [localRevision, setLocalRevision] = useState(0);
   const reload = () => setLocalRevision(value => value + 1);
-  const resource = useResource<SharedPlanning>('/planning/shared?month=' + month, revision + localRevision);
+  const resource = useResource<SharedPlanning>('/planning/shared', revision + localRevision, 15_000);
   const [busy, setBusy] = useState('');
+  const [history, setHistory] = useState<SharedPlanning['accepted'][number]>();
   const [paymentStatus, setPaymentStatus] = useState<SharedPlanning['accepted'][number]>();
 
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
-  const accepted = resource?.data?.accepted.filter(item => item.currency === currency) ?? [];
+  const accepted = resource?.data?.accepted ?? [];
+
+  const sent = resource?.data?.sent ?? [];
 
   async function respond(item: IncomingInvitation, accept: boolean) {
     setBusy(item.id);
@@ -71,14 +75,17 @@ export function SharedPlanningPanel({ month, currency, today, revision, showMont
     try {
       await api('/planning/shared/' + item.id + '/respond', { method: 'POST', data: { accept } });
       setFeedback({ text: accept ? 'Invitación aceptada.' : 'Invitación rechazada.' });
-      if (accept) showMonth(item.dueDate.slice(0, 7), item.currency);
+      if (accept) { showMonth(item.dueDate.slice(0, 7), item.currency); refreshSummary(); }
       reload();
     } catch (error) { setFeedback({ text: message(error), error: true }); }
     finally { setBusy(''); }
   }
 
   return <section className="panel tile-panel shared-planning">
-    <header className="section-head"><h2><Icon name="share" size={19} /> Compartidos conmigo</h2></header>
+    <header className="section-head">
+      <h2><Icon name="share" size={19} /> Gastos compartidos</h2>
+      <button type="button" className="text-button" onClick={reload}>Actualizar compartidos</button>
+    </header>
     {!resource?.data ? <Notice error={resource?.error} retry={reload} /> : <>
       {resource.data.invitations.length > 0 && <>
         <h3>Invitaciones</h3>
@@ -90,23 +97,41 @@ export function SharedPlanningPanel({ month, currency, today, revision, showMont
           </div>
         </li>)}</ul>
       </>}
+      {sent.length > 0 && <>
+        <h3>Compartidos por mí</h3>
+        <ul>{sent.map(item => <li className="incoming-invitation" key={item.id}>
+          <span><strong>{item.name}</strong><small>{item.recipientEmail} · {invitationStatus[item.state]}</small></span>
+          <button type="button" className="text-button" onClick={() => showMonth(item.dueDate.slice(0, 7), item.currency, item.paymentId)}>Ver gasto</button>
+        </li>)}</ul>
+      </>}
+      {accepted.length > 0 && <h3>Compartidos conmigo</h3>}
       {accepted.length ? <ul className="payment-card-list">{accepted.map(item => {
         const cancelled = item.ownerStatus === 'CANCELLED';
         const outstanding: PlanningStatus = item.dueDate < today ? 'OVERDUE' : 'PENDING';
         return <PlannedPaymentCard key={item.id} name={item.name} description={item.description}
           currency={item.currency} dueDate={item.dueDate} totalMinor={item.totalMinor}
+          details={<small>{item.currency} · {item.dueDate.slice(0, 4)}</small>}
           parts={[
-            { label: 'Mi parte', amountMinor: item.shareMinor, status: cancelled ? 'CANCELLED' : item.otherPaidDate ? 'PAID' : outstanding, paidDate: item.otherPaidDate },
-            { label: item.senderName, amountMinor: item.totalMinor - item.shareMinor, status: item.ownerStatus === 'PENDING' ? outstanding : item.ownerStatus, paidDate: item.ownerPaidDate },
+            { label: 'Mi parte', amountMinor: item.shareMinor, status: cancelled ? 'CANCELLED' : item.otherPaidDate && item.otherPaidMinor === item.shareMinor ? 'PAID' : outstanding, paidDate: item.otherPaidDate, paidMinor: item.otherPaidMinor },
+            { label: item.senderName, amountMinor: item.totalMinor - item.shareMinor, status: item.ownerStatus === 'PENDING' ? outstanding : item.ownerStatus, paidDate: item.ownerPaidDate, paidMinor: item.ownerPaidMinor },
           ]}
-          actions={!cancelled && <button className="button neutral" onClick={() => setPaymentStatus(item)}>
-            {item.otherPaidDate ? 'Cambiar estado de mi parte' : 'Marcar mi parte como pagada'}<span className="sr-only"> de {item.name}</span>
-          </button>} />;
-      })}</ul> : <p className="muted">No hay gastos compartidos con vos en este mes y moneda.</p>}
+          actions={!cancelled && <>
+            {item.otherLedgerPaidMinor < item.shareMinor && <button className="button neutral" onClick={() => setPaymentStatus(item)}>
+              Registrar mi pago<span className="sr-only"> de {item.name}</span>
+            </button>}
+            {item.otherLedgerPaidMinor > 0 && <button className="button neutral" onClick={() => setHistory(item)}>
+              Editar mis pagos<span className="sr-only"> de {item.name}</span>
+            </button>}
+          </>} />;
+      })}</ul> : !sent.length && !resource.data.invitations.length && <p className="muted">Todavía no tenés gastos compartidos ni invitaciones.</p>}
     </>}
-    {paymentStatus && <PartPaymentDialog name={paymentStatus.name}
-      path={'/planning/shared/' + paymentStatus.id + '/my-payment'} paidDate={paymentStatus.otherPaidDate}
-      today={today} own close={() => setPaymentStatus(undefined)} done={() => { setPaymentStatus(undefined); reload(); }} />}
+    {history && <PaymentHistory payment={{ ...history, shared: true, paidMinor: history.otherLedgerPaidMinor }}
+      path={'/planning/shared/' + history.id + '/receipts'} today={today} accounts={accounts} categories={categories}
+      close={() => setHistory(undefined)} done={() => { setHistory(undefined); reload(); refreshSummary(); }} />}
+    {paymentStatus && <PayForm payment={{ ...paymentStatus, shared: true, paidMinor: paymentStatus.otherLedgerPaidMinor }}
+      path={'/planning/shared/' + paymentStatus.id + '/pay'} today={today} accounts={accounts} categories={categories}
+      unrecorded={Math.max(0, (paymentStatus.otherPaidMinor ?? 0) - paymentStatus.otherLedgerPaidMinor)}
+      close={() => setPaymentStatus(undefined)} done={() => { setPaymentStatus(undefined); reload(); refreshSummary(); }} />}
     {feedback && <p className={'notice' + (feedback.error ? ' error' : '')} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
   </section>;
 }

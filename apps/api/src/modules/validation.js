@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CATEGORY_ICONS } from '../../../../packages/domain/category-icons.js';
+import { ACCOUNT_ICONS, CATEGORY_ICONS } from '../../../../packages/domain/category-icons.js';
 import { MAX_MINOR } from '../../../../packages/domain/money.js';
 
 export const ID = z.string().regex(/^[a-f0-9]{24}$/);
@@ -24,12 +24,21 @@ export const profile = z.strictObject({
     catch { return false; }
   }),
 });
-export const account = z.strictObject({
+export const accountIcon = z.strictObject({ icon: z.enum(ACCOUNT_ICONS) });
+export const account = accountIcon.extend({
   name, currency: CURRENCY, openingMinor: z.number().int().min(0).max(MAX_MINOR),
-  kind: z.enum(['CASH', 'BANK', 'WALLET', 'OTHER'])
+  kind: z.enum(['CASH', 'BANK', 'WALLET', 'OTHER']), icon: accountIcon.shape.icon.optional()
 });
 export const categoryIcon = z.strictObject({ icon: z.enum(CATEGORY_ICONS) });
 export const category = categoryIcon.extend({ name, kind: KIND, icon: categoryIcon.shape.icon.optional() });
+export const inviteEmail = z.string().trim().toLowerCase().max(254).email();
+export const paymentSplitFields = {
+  inviteEmail: inviteEmail.optional(),
+  totalMinor: z.number().int().min(1).max(MAX_MINOR),
+  shared: z.boolean(),
+  payWith: z.string().trim().max(80),
+  otherMinor: z.number().int().min(1).max(MAX_MINOR).optional(),
+};
 export const movement = z.strictObject({
   accountId: ID, categoryId: ID, kind: KIND, amountMinor: z.number().int().min(1).max(MAX_MINOR),
   date: DATE, description: z.string().trim().max(120),

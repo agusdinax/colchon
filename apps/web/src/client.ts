@@ -22,17 +22,26 @@ export function message(error: unknown) {
   return error instanceof RequestError ? error.message : 'No pudimos conectarnos. Volvé a intentar.';
 }
 
-export function useResource<T>(path: string, revision = 0) {
+export function useResource<T>(path: string, revision = 0, refreshInterval?: number) {
   const key = revision + ':' + path;
   const [state, setState] = useState<{ key: string; data?: T; error?: unknown }>();
   useEffect(() => {
     const controller = new AbortController();
-    api<T>(path, { signal: controller.signal }).then(
-      data => setState({ key, data }),
+    const load = () => api<T>(path, { signal: controller.signal }).then(
+      data => { if (!controller.signal.aborted) setState({ key, data }); },
       error => { if (!controller.signal.aborted) setState({ key, error }); },
     );
-    return () => controller.abort();
-  }, [key, path]);
+    void load();
+    if (!refreshInterval) return () => controller.abort();
+    const refresh = () => { if (document.visibilityState === 'visible') void load(); };
+    const timer = window.setInterval(refresh, refreshInterval);
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+    };
+  }, [key, path, refreshInterval]);
   return state?.key === key ? state : undefined;
 }
 

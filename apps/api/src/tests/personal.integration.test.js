@@ -76,10 +76,30 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal(summary.balance, '1250000');
   assert.equal(summary.income, '2500000');
   assert.equal(summary.expense, '1250000');
+  const balances = async cookie => (await request('/accounts/balances', 'GET', undefined, cookie)).json();
+  assert.equal((await balances(first)).find(item => item.id === account.id).balance, '1250000');
+  assert.equal((await balances(second))[0].balance, '0');
+  const accountUpdate = '/accounts/' + account.id;
+  assert.equal((await request(accountUpdate, 'PATCH', { icon: 'piggy' }, second)).status, 404);
+  assert.equal((await request(accountUpdate, 'PATCH', { icon: 'invalid' }, first)).status, 400);
+  assert.equal((await request(accountUpdate, 'PATCH', { icon: 'piggy' }, first)).status, 200);
+  const foreignAccount = await request('/accounts', 'POST', {
+    name: 'Otra moneda', kind: 'BANK', currency: 'USD', openingMinor: 12345, icon: 'bank'
+  }, first);
+  assert.equal(foreignAccount.status, 201);
+  const usd = await foreignAccount.json();
+  assert.equal((await request('/transactions', 'POST', {
+    ...draft, requestId: randomUUID(), kind: 'INCOME', accountId: usd.id, categoryId: income.id, amountMinor: 10000
+  }, first)).status, 201);
+  const separate = await balances(first);
+  assert.equal(separate.find(item => item.id === usd.id).balance, '22345');
+  assert.equal(separate.find(item => item.id === account.id).balance, '1250000');
+  assert.equal(separate.find(item => item.id === account.id).icon, 'piggy');
   assert.equal((await request('/transactions/' + saved[0].id, 'DELETE', undefined, first)).status, 204);
   const afterDelete = await (await request('/dashboard?month=2026-12&currency=ARS', 'GET', undefined, first)).json();
   assert.equal(afterDelete.balance, '2500000');
   assert.equal(afterDelete.recent.length, 1);
+  assert.equal((await balances(first)).find(item => item.id === account.id).balance, '2500000');
 
   const today = dateInZone('America/Argentina/Buenos_Aires');
   const month = today.slice(0, 7);
@@ -185,6 +205,117 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal((await (await request('/transactions?month=' + month, 'GET', undefined, first)).json()).items.filter(item => item.plannedPaymentId === planned.id).length, 1);
   assert.equal((await (await request('/planning/alerts', 'GET', undefined, first)).json()).total, 0);
   assert.equal((await request(planPath, 'PATCH', plan, first)).status, 409);
+
+  const cardInput = {
+    name: 'Tarjeta de prueba', description: 'Nota privada de la tarjeta', issuer: 'Emisor', lastFour: '1234', currency: 'ARS', closingDay: 20, dueDay: 28,
+  };
+  assert.equal((await request('/cards', 'POST', { ...cardInput, lastFour: '1234123412341234' }, first)).status, 400);
+  const cardResponse = await request('/cards', 'POST', cardInput, first);
+  assert.equal(cardResponse.status, 201);
+  const card = await cardResponse.json();
+  assert.equal(card.description, cardInput.description);
+  const cardsPath = '/cards?month=' + month;
+  const statementsPath = '/cards/' + card.id + '/statements';
+  const statementInput = { statementMonth: month, totalMinor: 1000000, dueDate: today, description: '', reminderDays: 3 };
+  assert.deepEqual(await (await request(cardsPath, 'GET', undefined, second)).json(), []);
+  assert.equal((await request(statementsPath, 'POST', statementInput, second)).status, 404);
+  assert.equal((await request('/cards/' + card.id, 'PATCH', {
+    name: card.name, issuer: '', lastFour: '', closingDay: 1, dueDay: 10
+  }, second)).status, 404);
+  const startingBalance = (await balances(first)).find(item => item.id === account.id).balance;
+  const concurrentStatements = await Promise.all(Array.from({ length: 3 }, () => request(statementsPath, 'POST', statementInput, first)));
+  assert.deepEqual(concurrentStatements.map(response => response.status).sort(), [201, 409, 409]);
+  const statement = await concurrentStatements.find(response => response.status === 201).json();
+  assert.equal(statement.cardId, card.id);
+  assert.equal(statement.statementMonth, month);
+  assert.equal((await balances(first)).find(item => item.id === account.id).balance, startingBalance);
+  assert.equal((await request('/planning/payments/' + statement.id + '/pay', 'POST', actual, first)).status, 200);
+  const [cardWithPayment] = await (await request(cardsPath, 'GET', undefined, first)).json();
+  assert.equal(cardWithPayment.statement.id, statement.id);
+  assert.equal(cardWithPayment.statement.status, 'PAID');
+  assert.equal((await balances(first)).find(item => item.id === account.id).balance, (BigInt(startingBalance) - 1000000n).toString());
+  assert.equal((await request(statementsPath, 'POST', { statementMonth: '2099-01', paymentId: custom.id }, first)).status, 201);
+  const [linkedCard] = await (await request('/cards?month=2099-01', 'GET', undefined, first)).json();
+  assert.equal(linkedCard.statement.id, custom.id);
+  assert.equal(linkedCard.statement.totalMinor, customPlan.totalMinor);
+  assert.equal((await request(statementsPath, 'POST', { statementMonth: '2099-03', paymentId: custom.id }, first)).status, 409);
+
+  const splitStatement = {
+    ...statementInput, statementMonth: '2099-04', dueDate: '2099-04-14', description: 'Detalle visible del resumen',
+    shared: true, payWith: '', otherMinor: 400000,
+  };
+  assert.equal((await request(statementsPath, 'POST', { ...splitStatement, otherMinor: splitStatement.totalMinor }, first)).status, 400);
+  const splitResponse = await request(statementsPath, 'POST', splitStatement, first);
+  assert.equal(splitResponse.status, 201);
+  const splitCardPayment = await splitResponse.json();
+  assert.equal(splitCardPayment.shareMinor, 600000);
+  assert.equal((await request('/planning/payments/' + splitCardPayment.id + '/share', 'POST', { email: secondUser.email }, first)).status, 201);
+  const [sharedCard] = await (await request('/cards?month=2099-04', 'GET', undefined, first)).json();
+  assert.equal(sharedCard.statement.invitation.state, 'INVITED');
+  const sharedCardPath = '/planning/shared?month=2099-04';
+  const inviteToCard = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).invitations.find(item => item.name === splitCardPayment.name);
+  assert.equal(inviteToCard.description, undefined);
+  assert.equal((await request('/planning/shared/' + inviteToCard.id + '/respond', 'POST', { accept: true }, second)).status, 204);
+  const [acceptedCard] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
+  assert.equal(acceptedCard.description, splitStatement.description);
+  assert.equal(acceptedCard.shareMinor, splitStatement.otherMinor);
+  for (const privateKey of ['cardId', 'lastFour', 'issuer', 'cardDescription']) assert.equal(acceptedCard[privateKey], undefined);
+  assert.ok(!JSON.stringify(acceptedCard).includes(cardInput.description));
+  const partialPath = '/planning/payments/' + splitCardPayment.id + '/pay';
+  const partial = { ...actual, amountMinor: 200000, requestId: randomUUID() };
+  const beforePartial = (await balances(first)).find(item => item.id === account.id).balance;
+  const [partA, partB] = await Promise.all([
+    request(partialPath, 'POST', partial, first), request(partialPath, 'POST', partial, first),
+  ]);
+  for (const response of [partA, partB]) {
+    assert.equal(response.status, 200);
+    const payment = await response.json();
+    assert.equal(payment.status, 'PENDING');
+    assert.equal(payment.paidMinor, 200000);
+  }
+  assert.equal((await balances(first)).find(item => item.id === account.id).balance, (BigInt(beforePartial) - 200000n).toString());
+  assert.equal((await request(partialPath, 'POST', { ...partial, amountMinor: 400001, requestId: randomUUID() }, first)).status, 400);
+  const recipientPart = '/planning/shared/' + inviteToCard.id + '/my-payment';
+  assert.equal((await request(recipientPart, 'PATCH', { date: today, amountMinor: 150000 }, second)).status, 204);
+  const [withPartial] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
+  assert.equal(withPartial.otherPaidMinor, 150000);
+  assert.equal(withPartial.ownerPaidMinor, 200000);
+  const finishPartial = await request(partialPath, 'POST', { ...partial, amountMinor: 400000, requestId: randomUUID() }, first);
+  assert.equal(finishPartial.status, 200);
+  assert.equal((await finishPartial.json()).status, 'PAID');
+  const recipientAccount = (await balances(second))[0];
+  const recipientCategories = await (await request('/categories', 'GET', undefined, second)).json();
+  const recipientExpense = recipientCategories.find(item => item.kind === 'EXPENSE');
+  const recipientPayment = { accountId: recipientAccount.id, categoryId: recipientExpense.id, date: today, amountMinor: 150000, requestId: randomUUID() };
+  const ledgerPath = '/planning/shared/' + inviteToCard.id + '/pay';
+  assert.equal((await request(ledgerPath, 'POST', recipientPayment, first)).status, 404);
+  assert.equal((await request(ledgerPath, 'POST', { ...recipientPayment, accountId: account.id }, second)).status, 404);
+  const senderBefore = (await balances(first)).find(item => item.id === account.id).balance;
+  assert.equal((await request(ledgerPath, 'POST', recipientPayment, second)).status, 204);
+  assert.equal((await request(ledgerPath, 'POST', recipientPayment, second)).status, 204);
+  assert.equal((await balances(second))[0].balance, (BigInt(recipientAccount.balance) - 150000n).toString());
+  assert.equal((await balances(first)).find(item => item.id === account.id).balance, senderBefore);
+  const [receivedAfter] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
+  assert.equal(receivedAfter.otherPaidMinor, 150000);
+  assert.equal(receivedAfter.otherLedgerPaidMinor, 150000);
+  assert.equal((await request('/planning/payments/' + splitCardPayment.id + '/other-payment', 'PATCH', { date: null }, first)).status, 409);
+  const receiptsPath = '/planning/shared/' + inviteToCard.id + '/receipts';
+  const [recipientReceipt] = await (await request(receiptsPath, 'GET', undefined, second)).json();
+  assert.equal(recipientReceipt.amountMinor, 150000);
+  const receiptPath = receiptsPath + '/' + recipientReceipt.id;
+  const correction = { accountId: recipientAccount.id, categoryId: recipientExpense.id, date: today, amountMinor: 100000 };
+  assert.equal((await request(receiptPath, 'PATCH', correction, first)).status, 404);
+  assert.equal((await request(receiptPath, 'PATCH', { ...correction, amountMinor: 400001 }, second)).status, 400);
+  assert.equal((await request(receiptPath, 'PATCH', correction, second)).status, 204);
+  const [correctedReceipt] = await (await request(receiptsPath, 'GET', undefined, second)).json();
+  assert.equal(correctedReceipt.id, recipientReceipt.id);
+  assert.equal(correctedReceipt.amountMinor, 100000);
+  assert.equal((await balances(second))[0].balance, (BigInt(recipientAccount.balance) - 100000n).toString());
+  const [correctedShared] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
+  assert.equal(correctedShared.otherPaidMinor, 100000);
+
+
+
 
   const login = await request('/auth/login', 'POST', { email: firstUser.email, password }, first);
   assert.equal(login.status, 200);

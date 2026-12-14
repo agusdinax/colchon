@@ -16,3 +16,5 @@ Los tokens semánticos viven en `styles.css`. Los modos claro, oscuro y del sist
 Cada categoría admite un icono del catálogo de SVG locales. La selección se guarda como un identificador validado por la API. Las categorías anteriores reciben un icono según la categoría inicial o el icono general. En los listados se conserva el nombre de la categoría junto al icono.
 
 Los gastos planificados usan tarjetas con vencimiento, importe y acciones. Cada gasto dividido muestra el estado y el monto por persona. En el listado propio, el filtro Pendientes conserva un gasto si queda alguna parte por pagar.
+
+Las cuentas también admiten un icono configurable y muestran su saldo actual en la propia moneda.

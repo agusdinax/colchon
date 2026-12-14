@@ -1,24 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, requestId, localDate, message, RequestError, useResource } from './client';
+import { CardsPage } from './CardsPage';
 import { PlanningPage } from './PlanningPage';
 import { DashboardPage } from './DashboardPage';
 import { MovementForm, SetupForm } from './forms';
 import { Brand, Icon, type IconName } from './icons';
-import { MovementsPage, SettingsPage, SetupPage } from './pages';
+import { AccountsPage, CategoriesPage, MovementsPage, SettingsPage } from './pages';
 import { AuthScreen, Notice, ThemeContext } from './ui';
 import type { Account, Category, Currency, Kind, Movement, Profile } from './types';
 
-const navigation: { path: string; label: string; icon: IconName }[] = [
+const navigation: { path: string; label: string; icon: IconName; desktopOnly?: boolean }[] = [
   { path: '/', label: 'Inicio', icon: 'home' },
   { path: '/planificar', label: 'Planificar', icon: 'calendar' },
   { path: '/movimientos', label: 'Movimientos', icon: 'movements' },
   { path: '/cuentas', label: 'Cuentas', icon: 'wallet' },
+  { path: '/tarjetas', label: 'Tarjetas', icon: 'card', desktopOnly: true },
   { path: '/categorias', label: 'Categorías', icon: 'category' },
   { path: '/perfil', label: 'Mi perfil', icon: 'settings' },
 ];
 
-type ActiveModal = { kind: Kind; original?: Movement; key: string } | { category: Category } | 'accounts' | 'categories';
+type ActiveModal = { kind: Kind; original?: Movement; key: string } | { type: 'accounts'; original: Account } | { type: 'categories'; original: Category } | 'accounts' | 'categories';
 
 export function App() {
   const [revision, setRevision] = useState(0);
@@ -75,8 +77,12 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
     <a className="skip" href="#main-content">Saltear al contenido</a>
     <aside className="sidebar">
       <NavLink to="/" aria-label="Colchón, inicio"><Brand /></NavLink>
-      <div className="space-indicator"><span className="tile lavender"><Icon name="lock" size={17} /></span><span><strong>{profile.space.name}</strong><small>Espacio privado</small></span></div>
-      <nav aria-label="Principal">{navigation.map(item => <NavLink key={item.path} to={item.path} end>
+      <nav aria-label="Principal">{navigation.map(item => <NavLink key={item.path} to={item.path} end
+        className={({ isActive }) => [
+          item.desktopOnly && 'desktop-nav-only',
+          isActive && 'active',
+          pathname === '/tarjetas' && item.path === '/cuentas' && 'mobile-parent-active',
+        ].filter(Boolean).join(' ')}>
         <Icon name={item.icon} size={20} /><span>{item.label}</span>
       </NavLink>)}</nav>
       <div className="sidebar-bottom"><span>Tu plata, con respaldo.</span><button className="text-button" onClick={logout} disabled={loggingOut}><Icon name="logout" size={18} /> Salir</button></div>
@@ -85,7 +91,6 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
     <div className="workspace" ref={workspace}>
       <header className="topbar">
         <div className="topbar-brand"><NavLink to="/" aria-label="Colchón, inicio"><Brand /></NavLink></div>
-        <div className="topbar-title"><Icon name="lock" size={16} /> Espacio personal</div>
         <div className="topbar-actions">
           <button className="button primary add-top" disabled={!accounts?.data || !categories?.data} onClick={() => add('EXPENSE')}><Icon name="plus" size={20} /> Nuevo movimiento</button>
           <NavLink to="/perfil" className="avatar" aria-label="Mi perfil">{user.name.slice(0, 1).toUpperCase()}</NavLink>
@@ -97,10 +102,12 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
           <Route index element={<DashboardPage user={user} month={month} setMonth={setMonth} currency={currency} setCurrency={setCurrency}
             categories={categories.data} revision={revision} refresh={refresh} add={add} edit={edit} />} />
           <Route path="/planificar" element={<PlanningPage user={user} accounts={accounts.data} categories={categories.data} revision={revision} refresh={refresh} />} />
-          <Route path="/movimientos" element={<MovementsPage categories={categories.data} edit={edit} add={() => add('EXPENSE')} revision={revision} />} />
-          <Route path="/cuentas" element={<SetupPage type="accounts" accounts={accounts.data} categories={categories.data} add={() => setModal('accounts')} />} />
-          <Route path="/categorias" element={<SetupPage type="categories" accounts={accounts.data} categories={categories.data}
-            add={() => setModal('categories')} changeIcon={category => setModal({ category })} />} />
+          <Route path="/movimientos" element={<MovementsPage categories={categories.data} accounts={accounts.data} edit={edit} add={() => add('EXPENSE')} revision={revision} currentMonth={localDate(user.timeZone).slice(0, 7)} />} />
+          <Route path="/tarjetas" element={<CardsPage user={user} revision={revision} refresh={refresh} />} />
+          <Route path="/cuentas" element={<AccountsPage revision={revision} refresh={refresh}
+            add={() => setModal('accounts')} changeIcon={original => setModal({ type: 'accounts', original })} />} />
+          <Route path="/categorias" element={<CategoriesPage categories={categories.data}
+            add={() => setModal('categories')} changeIcon={original => setModal({ type: 'categories', original })} />} />
           <Route path="/perfil" element={<><SettingsPage user={user} update={value => { updateProfile(value); setCurrency(value.user.currency); }} />
             <button className="button neutral mobile-logout" onClick={logout} disabled={loggingOut}><Icon name="logout" size={18} /> Salir</button></>} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -109,8 +116,8 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
     </div>
     {modal && accounts?.data && categories?.data && <ThemeContext.Provider value={user.theme}>
       {typeof modal === 'string' ? <SetupForm type={modal} user={user} done={finish} close={() => setModal(undefined)} />
-        : 'category' in modal
-          ? <SetupForm type="categories" user={user} original={modal.category} done={finish} close={() => setModal(undefined)} />
+        : 'type' in modal
+          ? <SetupForm type={modal.type} user={user} original={modal.original} done={finish} close={() => setModal(undefined)} />
           : <MovementForm key={modal.key} initial={modal.kind} original={modal.original} accounts={accounts.data} categories={categories.data}
           user={user} close={() => setModal(undefined)} done={finish} duplicate={movement => setModal({ kind: movement.kind, original: { ...movement, id: '' }, key: requestId() })} />}
     </ThemeContext.Provider>}

@@ -1,27 +1,18 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { parseMinor } from '../../../packages/domain/money.js';
 import { api, localDate, message, minorInput, money, monthLabel, shortDate, useResource } from './client';
 import { CurrencyOptions } from './forms';
 import { invitationStatus, SharedPlanningPanel, SharePlanDialog } from './PlanningSharing';
 import { PlannedPaymentCard } from './PlannedPaymentCard';
+import { INVALID_SPLIT_MESSAGE, PaymentSplitFields, usePaymentSplit } from './PaymentSplitFields';
+import { PaymentHistory } from './PaymentHistory';
+import { PayForm } from './PayForm';
+import { MonthPicker } from './MonthPicker';
 import { PartPaymentDialog } from './PartPaymentDialog';
 import { Icon } from './icons';
 import { Empty, Modal, Notice } from './ui';
-import type { Account, Category, Currency, PlannedMonth, PlannedPayment, PlanningAlerts, PlanningStatus, User } from './types';
-
-function adjacentMonth(month: string, change: number) {
-  const value = new Date(month + '-01T00:00:00Z');
-  value.setUTCMonth(value.getUTCMonth() + change);
-  return value.toISOString().slice(0, 7);
-}
-
-const MONTHS = Array.from({ length: 12 }, (_, index) => {
-  const code = String(index + 1).padStart(2, '0');
-  const label = new Intl.DateTimeFormat('es-AR', { month: 'long', timeZone: 'UTC' }).format(new Date('2000-' + code + '-01T00:00:00Z'));
-  return { code, label };
-});
-const YEARS = Array.from({ length: 100 }, (_, index) => String(2000 + index));
+import type { Account, Category, Currency, PlannedPayment, PlanningAlerts, PlanningStatus, SharedPlanning, User } from './types';
 
 const PAYMENT_FILTERS = [
   ['todos', 'Todos'],
@@ -32,12 +23,12 @@ const PAYMENT_FILTERS = [
 
 function paymentGroup(item: PlannedPayment) {
   if (item.status === 'CANCELLED') return 'cancelados';
-  return item.status === 'PAID' && (!item.shared || item.otherPaidDate) ? 'pagados' : 'pendientes';
+  return item.status === 'PAID' && (!item.shared || item.otherPaidMinor === item.otherMinor) ? 'pagados' : 'pendientes';
 }
 
 function otherStatus(item: PlannedPayment, today: string): PlanningStatus {
   if (item.status === 'CANCELLED') return 'CANCELLED';
-  if (item.otherPaidDate) return 'PAID';
+  if (item.otherPaidDate && item.otherPaidMinor === item.otherMinor) return 'PAID';
   return item.dueDate < today ? 'OVERDUE' : 'PENDING';
 }
 
@@ -71,28 +62,35 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
   const [params, setParams] = useSearchParams();
   const selectedMonth = params.get('mes') ?? '';
   const selectedCurrency = params.get('moneda');
+  const targetId = params.get('pago');
   const selectedFilter = PAYMENT_FILTERS.find(([value]) => value === params.get('filtro'))?.[0] ?? 'todos';
   const month = /^20\d{2}-(0[1-9]|1[0-2])$/.test(selectedMonth) ? selectedMonth : today.slice(0, 7);
   const currency = selectedCurrency === 'ARS' || selectedCurrency === 'USD' || selectedCurrency === 'USDT' ? selectedCurrency : user.currency;
   const resource = useResource<PlannedPayment[]>('/planning/payments?month=' + month, revision);
-  const [monthsRevision, setMonthsRevision] = useState(0);
-  const plannedMonths = useResource<PlannedMonth[]>('/planning/months', revision + monthsRevision);
-  const [active, setActive] = useState<{ mode: 'edit' | 'pay' | 'share' | 'other'; payment?: PlannedPayment }>();
+  const [sharedRevision, setSharedRevision] = useState(0);
+  const sharedMonth = useResource<SharedPlanning>('/planning/shared?month=' + month, revision + sharedRevision, 15_000);
+  const [active, setActive] = useState<{ mode: 'edit' | 'pay' | 'share' | 'other' | 'history'; payment?: PlannedPayment }>();
   const items = resource?.data?.filter(item => item.currency === currency);
   const visible = items?.filter(item => selectedFilter === 'todos' || paymentGroup(item) === selectedFilter);
   const pending = items?.filter(item => item.status === 'PENDING' || item.status === 'OVERDUE') ?? [];
-  const paid = items?.filter(item => item.status === 'PAID') ?? [];
-  const sum = (records: PlannedPayment[]) => records.reduce((total, item) => total + BigInt(item.shareMinor), 0n).toString();
+  const recorded = items?.filter(item => item.status !== 'CANCELLED') ?? [];
+  const received = sharedMonth?.data?.accepted.filter(item => item.currency === currency && item.ownerStatus !== 'CANCELLED') ?? [];
+  const amounts = [
+    ...recorded,
+    ...received.map(item => ({ ...item, shared: true, paidMinor: item.otherPaidMinor ?? 0 })),
+  ];
+  const sum = (amount: (item: typeof amounts[number]) => number) =>
+    amounts.reduce((total, item) => total + BigInt(amount(item)), 0n).toString();
+
+  useEffect(() => {
+    if (targetId && resource?.data) document.getElementById('pago-' + targetId)?.scrollIntoView({ block: 'nearest' });
+  }, [targetId, resource?.data]);
 
   function openMonth(mes: string, moneda = currency) {
     setParams({ mes, moneda });
   }
   function filterPayments(filter: string) {
     setParams({ mes: month, moneda: currency, ...(filter === 'todos' ? {} : { filtro: filter }) }, { replace: true });
-  }
-  function openPlannedMonth(mes: string) {
-    const available = plannedMonths?.data?.find(item => item.month === mes)?.currencies ?? [];
-    openMonth(mes, available.includes(currency) ? currency : available[0] ?? currency);
   }
   function close() { setActive(undefined); }
   function done(payment?: PlannedPayment) {
@@ -111,38 +109,18 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
       <button className="button primary" onClick={() => setActive({ mode: 'edit' })}><Icon name="plus" size={19} /> Planificar gasto</button>
     </header>
     <div className="filters planning-filters">
-      <div className="planner-month-control">
-        <button type="button" className="icon-button previous-month" aria-label="Mes anterior" disabled={month === '2000-01'}
-          onClick={() => openMonth(adjacentMonth(month, -1))}><Icon name="chevron" size={18} /></button>
-        <label className="compact-control">
-          <select aria-label="Mes de planificación" value={month.slice(5)} onChange={event => openMonth(month.slice(0, 5) + event.target.value)}>
-            {MONTHS.map(item => <option key={item.code} value={item.code}>{item.label}</option>)}
-          </select>
-        </label>
-        <label className="compact-control">
-          <select aria-label="Año de planificación" value={month.slice(0, 4)} onChange={event => openMonth(event.target.value + month.slice(4))}>
-            {YEARS.map(year => <option key={year}>{year}</option>)}
-          </select>
-        </label>
-        <button type="button" className="icon-button" aria-label="Mes siguiente" disabled={month === '2099-12'}
-          onClick={() => openMonth(adjacentMonth(month, 1))}><Icon name="chevron" size={18} /></button>
-      </div>
+      <MonthPicker month={month} choose={openMonth} monthLabel="Mes de planificación" yearLabel="Año de planificación" />
       {month !== today.slice(0, 7) && <button className="button neutral" onClick={() => setParams({ mes: today.slice(0, 7), moneda: currency })}>Este mes</button>}
       <label className="compact-control"><select aria-label="Moneda de planificación" value={currency}
         onChange={event => setParams({ mes: month, moneda: event.target.value })}><CurrencyOptions /></select></label>
-      {Boolean(plannedMonths?.data?.length) && <label className="compact-control planned-month-shortcut">
-        <select aria-label="Meses con gastos planificados" value="" onChange={event => event.target.value && openPlannedMonth(event.target.value)}>
-          <option value="">Ir a un mes con gastos</option>
-          {plannedMonths?.data?.map(item => <option key={item.month} value={item.month}>{monthLabel(item.month)}</option>)}
-        </select>
-      </label>}
     </div>
     {!items ? <Notice error={resource?.error} retry={refresh} /> : <>
-      <section className="planning-summary" aria-label="Resumen de planificación">
-        <article className="panel stat"><span className="tile lavender"><Icon name="calendar" /></span><span>Mi parte del mes</span><strong>{money(sum([...pending, ...paid]), currency)}</strong></article>
-        <article className="panel stat"><span className="tile lavender"><Icon name="bell" /></span><span>Me falta pagar</span><strong>{money(sum(pending), currency)}</strong></article>
-        <article className="panel stat"><span className="tile lime"><Icon name="wallet" /></span><span>Ya pagué</span><strong>{money(sum(paid), currency)}</strong></article>
-      </section>
+      {sharedMonth?.data ? <section className="planning-summary" aria-label="Resumen de planificación">
+        <article className="panel stat"><span className="tile lavender"><Icon name="calendar" /></span><span>Total del mes</span><strong>{money(sum(item => item.totalMinor), currency)}</strong></article>
+        <article className="panel stat"><span className="tile lavender"><Icon name="wallet" /></span><span>Pagos compartidos</span><strong>{money(sum(item => item.shared ? item.totalMinor : 0), currency)}</strong></article>
+        <article className="panel stat"><span className="tile lavender"><Icon name="bell" /></span><span>Me falta pagar</span><strong>{money(sum(item => item.shareMinor - item.paidMinor), currency)}</strong></article>
+        <article className="panel stat"><span className="tile lime"><Icon name="wallet" /></span><span>Ya pagué</span><strong>{money(sum(item => item.paidMinor), currency)}</strong></article>
+      </section> : <Notice error={sharedMonth?.error} retry={() => setSharedRevision(value => value + 1)} />}
       <section className="panel tile-panel planning-list">
         <header className="planning-list-head">
           <h2>Gastos del mes</h2>
@@ -155,22 +133,28 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
           const canPay = item.status === 'PENDING' || item.status === 'OVERDUE';
           const canShare = item.invitation || (item.shared && item.status !== 'CANCELLED');
           const canMarkOther = item.shared && item.status !== 'CANCELLED';
-          return <PlannedPaymentCard key={item.id} name={item.name} description={item.description}
+          return <PlannedPaymentCard key={item.id} id={'pago-' + item.id} highlighted={targetId === item.id} name={item.name} description={item.description}
             currency={item.currency} totalMinor={item.totalMinor} dueDate={item.dueDate}
             parts={[
-              { label: 'Mi parte', amountMinor: item.shared ? item.shareMinor : undefined, status: item.status, paidDate: item.paidDate },
+              { label: 'Mi parte', amountMinor: item.shared ? item.shareMinor : undefined, status: item.status, paidDate: item.paidDate, paidMinor: item.paidMinor },
               ...(item.shared ? [{
                 label: item.payWith || 'Otra parte', amountMinor: item.otherMinor,
-                status: otherStatus(item, today), paidDate: item.otherPaidDate,
+                status: otherStatus(item, today), paidDate: item.otherPaidDate, paidMinor: item.otherPaidMinor,
               }] : []),
             ]}
-            details={(item.invitation || (item.alert && item.status !== 'OVERDUE')) && <>
+            details={(item.cardId || item.invitation || (item.alert && item.status !== 'OVERDUE')) && <>
+              {item.cardId && <Link className="card-statement-link" to={'/tarjetas?mes=' + item.statementMonth}>
+                <Icon name="card" size={14} /> Resumen de tarjeta
+              </Link>}
               {item.invitation && <small><Icon name="share" size={13} /> {invitationStatus[item.invitation.state]}</small>}
               {item.alert && item.status !== 'OVERDUE' && <small className="payment-alert"><Icon name="bell" size={14} /> Aviso activo</small>}
             </>}
-            actions={(canPay || canShare || canMarkOther) && <>
+            actions={(canPay || canShare || canMarkOther || item.paidMinor > 0) && <>
               {canPay && <button className="button primary" onClick={() => setActive({ mode: 'pay', payment: item })}>
                 Registrar pago<span className="sr-only"> de {item.name}</span>
+              </button>}
+              {item.paidMinor > 0 && <button className="button neutral" onClick={() => setActive({ mode: 'history', payment: item })}>
+                Editar mis pagos<span className="sr-only"> de {item.name}</span>
               </button>}
               {canMarkOther && <button className="button neutral" onClick={() => setActive({ mode: 'other', payment: item })}
                 aria-label={(item.otherPaidDate ? 'Cambiar estado de la otra parte de ' : 'Marcar otra parte como pagada de ') + item.name}>
@@ -190,24 +174,25 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
             action={<button className="button neutral" onClick={() => setActive({ mode: 'edit' })}><Icon name="plus" size={18} /> Agregar gasto</button>} />}
       </section>
     </>}
-    <SharedPlanningPanel month={month} currency={currency} today={today} revision={revision}
-      showMonth={(mes, moneda) => { openMonth(mes, moneda); setMonthsRevision(value => value + 1); }} />
+    <SharedPlanningPanel today={today} revision={revision} accounts={accounts} categories={categories}
+      refreshSummary={() => setSharedRevision(value => value + 1)}
+      showMonth={(mes, moneda, pago) => setParams({ mes, moneda, ...(pago ? { pago } : {}) })} />
+    {active?.mode === 'history' && active.payment && <PaymentHistory payment={active.payment}
+      path={'/planning/payments/' + active.payment.id + '/receipts'} accounts={accounts} categories={categories}
+      today={today} close={close} done={() => done()} />}
     {active?.mode === 'other' && active.payment && <PartPaymentDialog name={active.payment.name}
       path={'/planning/payments/' + active.payment.id + '/other-payment'} paidDate={active.payment.otherPaidDate}
-      today={today} own={false} close={close} done={() => done()} />}
+      today={today} own={false} currency={active.payment.currency} totalMinor={active.payment.otherMinor ?? 0}
+      paidMinor={active.payment.otherPaidMinor ?? 0} close={close} done={() => done()} />}
     {active?.mode === 'share' && active.payment && <SharePlanDialog payment={active.payment} close={close} refresh={refresh} />}
     {active?.mode === 'edit' && <PlanForm original={active.payment} date={month === today.slice(0, 7) ? today : month + '-01'} currency={currency} close={close} done={done} />}
-    {active?.mode === 'pay' && active.payment && <PayForm payment={active.payment} today={today} accounts={accounts} categories={categories} close={close} done={done} />}
+    {active?.mode === 'pay' && active.payment && <PayForm payment={active.payment} path={'/planning/payments/' + active.payment.id + '/pay'} today={today} accounts={accounts} categories={categories} close={close} done={done} />}
   </>;
 }
 
-function PlanForm({ original, date, currency, close, done }: {
-  original?: PlannedPayment; date: string; currency: Currency; close: () => void; done: (payment?: PlannedPayment) => void;
+export function PlanForm({ original, date, currency, close, done, startDivided }: {
+  original?: PlannedPayment; startDivided?: boolean; date: string; currency: Currency; close: () => void; done: (payment?: PlannedPayment) => void;
 }) {
-  const [shared, setShared] = useState(original?.shared ?? false);
-  const [splitMode, setSplitMode] = useState(original?.splitMode ?? 'EQUAL');
-  const [otherAmount, setOtherAmount] = useState(original?.splitMode === 'CUSTOM' && original.otherMinor !== undefined
-    ? minorInput(original.otherMinor, original.currency) : '');
   const [chosenCurrency, setCurrency] = useState(original?.currency ?? currency);
   const [amount, setAmount] = useState(original ? minorInput(original.totalMinor, original.currency) : '');
   const [reminder, setReminder] = useState(original?.reminderDays ?? 3);
@@ -215,23 +200,19 @@ function PlanForm({ original, date, currency, close, done }: {
   const [busy, setBusy] = useState(false);
   const [cancel, setCancel] = useState(false);
   const minor = parseMinor(amount, chosenCurrency);
-  const isCustom = shared && splitMode === 'CUSTOM';
-  const customAmount = isCustom ? parseMinor(otherAmount, chosenCurrency) : null;
-  const otherMinor = minor && shared ? (isCustom ? customAmount : Math.floor(minor / 2)) : null;
-  const validSplit = minor !== null && otherMinor !== null && otherMinor > 0 && otherMinor < minor;
+  const split = usePaymentSplit(minor, chosenCurrency, original, startDivided);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (!minor) return setError('Ingresá un importe mayor a cero con los decimales de la moneda elegida.');
-    if (shared && !validSplit) return setError('La parte de la otra persona debe ser mayor a cero y menor al total.');
+    if (!split.valid) return setError(INVALID_SPLIT_MESSAGE);
     setBusy(true);
     setError('');
     try {
       const data = {
-        name: form.get('name'), description: form.get('description'), totalMinor: minor, currency: chosenCurrency, shared,
-        payWith: form.get('payWith') ?? '', dueDate: form.get('dueDate'), reminderDays: reminder,
-        otherMinor: isCustom ? customAmount : undefined,
+        name: form.get('name'), description: form.get('description'), totalMinor: minor, currency: chosenCurrency,
+        ...split.fields(form), dueDate: form.get('dueDate'), reminderDays: reminder,
       };
       const payment = await api<PlannedPayment>('/planning/payments' + (original ? '/' + original.id : ''), {
         method: original ? 'PATCH' : 'POST', data
@@ -264,22 +245,13 @@ function PlanForm({ original, date, currency, close, done }: {
         placeholder="Ej. Incluye expensas" defaultValue={original?.description} /></label>
       <div className="planning-form-row">
         <label>Importe total<input inputMode="decimal" required maxLength={21} placeholder="0,00" value={amount} onChange={event => setAmount(event.target.value)} /></label>
-        <label>Moneda<select aria-label="Moneda" value={chosenCurrency} onChange={event => setCurrency(event.target.value as Currency)}><CurrencyOptions /></select></label>
+        <label>Moneda<select aria-label="Moneda" disabled={Boolean(original?.cardId)} value={chosenCurrency} onChange={event => setCurrency(event.target.value as Currency)}><CurrencyOptions /></select></label>
       </div>
       <label>Fecha de vencimiento<input type="date" name="dueDate" required min="2000-01-01" max="2099-12-31" defaultValue={original?.dueDate ?? date} /></label>
       <label>Cuándo avisarte<select aria-label="Cuándo avisarte" value={reminder} onChange={event => setReminder(Number(event.target.value))}>
         <option value={0}>El día del vencimiento</option><option value={1}>Un día antes</option><option value={3}>Tres días antes</option><option value={7}>Siete días antes</option>
       </select></label>
-      <label className="check-label"><input type="checkbox" checked={shared} onChange={event => setShared(event.target.checked)} /> Dividir este gasto</label>
-      {shared && <>
-        <label>Cómo se divide<select aria-label="Cómo se divide" value={splitMode} onChange={event => setSplitMode(event.target.value as 'EQUAL' | 'CUSTOM')}>
-          <option value="EQUAL">Mitad y mitad (50/50)</option><option value="CUSTOM">Importe personalizado</option>
-        </select></label>
-        {isCustom && <label>Cuánto paga la otra persona<input inputMode="decimal" required maxLength={21} placeholder="0,00"
-          value={otherAmount} onChange={event => setOtherAmount(event.target.value)} /></label>}
-        <label>Con quién <small>Opcional</small><input name="payWith" maxLength={80} defaultValue={original?.payWith} /></label>
-        {validSplit && <p className="notice">Mi parte <strong>{money(minor - otherMinor, chosenCurrency)}</strong> · Otra parte <strong>{money(otherMinor, chosenCurrency)}</strong></p>}
-        <small>Si invitás a otra cuenta, podrá ver el gasto y su descripción.</small></>}
+      <PaymentSplitFields split={split} currency={chosenCurrency} payWith={original?.payWith} invitation={original?.invitation} />
       {error && <p className="notice error" role="alert">{error}</p>}
       <button className="button primary stretch" disabled={busy}>{busy ? 'Guardando…' : 'Guardar gasto planificado'}</button>
       {original && <button type="button" className="text-button danger-text" disabled={busy} onClick={() => { setError(''); setCancel(true); }}>Cancelar este gasto</button>}
@@ -287,37 +259,3 @@ function PlanForm({ original, date, currency, close, done }: {
   </Modal>;
 }
 
-function PayForm({ payment, today, accounts, categories, close, done }: {
-  payment: PlannedPayment; today: string; accounts: Account[]; categories: Category[];
-  close: () => void; done: (payment: PlannedPayment) => void;
-}) {
-  const matchingAccounts = accounts.filter(item => item.currency === payment.currency);
-  const expenses = categories.filter(item => item.kind === 'EXPENSE');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const data = Object.fromEntries(new FormData(event.currentTarget));
-      done(await api<PlannedPayment>('/planning/payments/' + payment.id + '/pay', { method: 'POST', data }));
-    } catch (error) { setError(message(error)); }
-    finally { setBusy(false); }
-  }
-
-  return <Modal title="Registrar pago realizado" close={() => !busy && close()}>
-    <form className="form-stack" onSubmit={submit}>
-      <p>Vas a registrar <strong>{money(payment.shareMinor, payment.currency)}</strong> de {payment.name} como gasto{payment.shared ? ' por tu parte' : ''}.</p>
-      {matchingAccounts.length ? <>
-        <label>Cuenta<select aria-label="Cuenta" name="accountId" required>{matchingAccounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label>Categoría<select aria-label="Categoría" name="categoryId" required defaultValue=""><option value="">Elegí una categoría</option>
-          {expenses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label>Fecha del pago<input type="date" name="date" required min="2000-01-01" max={today} defaultValue={today} /></label>
-        {error && <p className="notice error" role="alert">{error}</p>}
-        <button className="button primary stretch" disabled={busy}>{busy ? 'Guardando…' : 'Confirmar pago'}</button>
-      </> : <p className="notice">Para registrar el pago, creá primero una cuenta en {payment.currency}. <Link className="text-button" onClick={close} to="/cuentas">Ir a Cuentas</Link></p>}
-    </form>
-  </Modal>;
-}

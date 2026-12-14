@@ -16,7 +16,7 @@ export function loadConfig(env = process.env) {
   }
   if (production && !env.MONGODB_URI) throw new Error('Falta MONGODB_URI.');
   return {
-    production, origin, lanOrigin,
+    production, origin, lanOrigin, testing: env.NODE_ENV === 'test',
     mongoUri: env.MONGODB_URI || 'mongodb://127.0.0.1:27017/colchon?replicaSet=rs0',
     port: Number(env.PORT || 3000),
     host: env.HOST || '127.0.0.1',

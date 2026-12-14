@@ -1,39 +1,49 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { api, message, money, useResource } from './client';
 import { accountKinds, CurrencyOptions } from './forms';
 import { Icon } from './icons';
+import { MonthPicker } from './MonthPicker';
 import { Empty, MovementList, Notice } from './ui';
-import type { Account, Category, Currency, Cursor, Kind, Movement, MovementPage, Profile, SessionInfo, User } from './types';
+import type { Account, AccountBalance, Category, Currency, Cursor, Kind, Movement, MovementPage, Profile, SessionInfo, User } from './types';
 
-export function MovementsPage({ categories, edit, add, revision }: {
-  categories: Category[]; edit: (item: Movement) => void; add: () => void; revision: number;
+export function MovementsPage({ categories, accounts, edit, add, revision, currentMonth }: {
+  categories: Category[]; accounts: Account[]; edit: (item: Movement) => void; add: () => void; revision: number; currentMonth: string;
 }) {
   const [kind, setKind] = useState<Kind | ''>('');
   const [currency, setCurrency] = useState<Currency | ''>('');
-  const [month, setMonth] = useState('');
+  const [month, setMonth] = useState(currentMonth);
   const params = new URLSearchParams();
   if (kind) params.set('kind', kind);
   if (currency) params.set('currency', currency);
   if (month) params.set('month', month);
   const key = params.toString();
   return <>
-    <header className="page-heading"><div><h1>Movimientos</h1><p>Revisá lo que entra y lo que sale de tus cuentas.</p></div></header>
+    <header className="page-heading">
+      <div><h1>Movimientos</h1><p>Revisá lo que entra y lo que sale de tus cuentas.</p></div>
+      <div className="filters movement-period">
+        <MonthPicker month={month || currentMonth} choose={setMonth} monthLabel="Mes de movimientos" yearLabel="Año de movimientos" />
+        <div className="movement-period-actions">
+          {month !== currentMonth && <button type="button" className="button neutral" onClick={() => setMonth(currentMonth)}>Este mes</button>}
+          <button type="button" className="button neutral" aria-pressed={!month} onClick={() => setMonth('')}>Todos los meses</button>
+        </div>
+      </div>
+    </header>
     <section className="panel tile-panel">
-      <div className="filters list-filters">
+      <div className="filters list-filters movement-list-filters">
         <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as Kind | '')}>
           <option value="">Todos</option><option value="INCOME">Ingresos</option><option value="EXPENSE">Gastos</option>
         </select></label>
         <label>Moneda<select value={currency} onChange={event => setCurrency(event.target.value as Currency | '')}>
           <option value="">Todas</option><CurrencyOptions />
         </select></label>
-        <label>Mes<input type="month" min="2000-01" max="2099-12" value={month} onChange={event => setMonth(event.target.value)} /></label>
       </div>
-      <MovementResults key={key + ':' + revision} query={key} categories={categories} edit={edit} add={add} />
+      <MovementResults key={key + ':' + revision} query={key} categories={categories} accounts={accounts} edit={edit} add={add} />
     </section>
   </>;
 }
 
-function MovementResults({ query, categories, edit, add }: { query: string; categories: Category[]; edit: (item: Movement) => void; add: () => void }) {
+function MovementResults({ query, categories, accounts, edit, add }: { query: string; categories: Category[]; accounts: Account[]; edit: (item: Movement) => void; add: () => void }) {
   const [extra, setExtra] = useState<{ items: Movement[]; next: Cursor | null }>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,32 +66,53 @@ function MovementResults({ query, categories, edit, add }: { query: string; cate
     finally { setBusy(false); }
   }
   return <>
-    {items.length ? <MovementList items={items} categories={categories} onEdit={edit} />
+    {items.length ? <MovementList items={items} categories={categories} accounts={accounts} onEdit={edit} />
       : <Empty title="No hay movimientos" details="Probá otros filtros o registrá un movimiento." action={<button className="button neutral" onClick={add}>Agregar movimiento</button>} />}
     {error && <p className="notice error" role="alert">{error}</p>}
     {next && <button className="button neutral more-button" disabled={busy} onClick={more}>{busy ? 'Cargando…' : 'Cargar más'}</button>}
   </>;
 }
 
-export function SetupPage({ type, accounts, categories, add, changeIcon }: {
-  type: 'accounts' | 'categories'; accounts: Account[]; categories: Category[]; add: () => void;
-  changeIcon?: (category: Category) => void;
+export function AccountsPage({ revision, refresh, add, changeIcon }: {
+  revision: number; refresh: () => void; add: () => void; changeIcon: (account: Account) => void;
 }) {
-  const accountPage = type === 'accounts';
+  const resource = useResource<AccountBalance[]>('/accounts/balances', revision);
   return <>
     <header className="page-heading">
-      <div><h1>{accountPage ? 'Mis cuentas' : 'Categorías'}</h1><p>{accountPage ? 'Organizá desde dónde entra y sale tu plata.' : 'Agrupá tus movimientos para encontrarlos más fácil.'}</p></div>
-      <button className="button neutral" onClick={add}><Icon name="plus" size={18} /> {accountPage ? 'Nueva cuenta' : 'Nueva categoría'}</button>
+      <div><h1>Mis cuentas</h1><p>Consultá el saldo registrado en cada cuenta.</p></div>
+      <div className="credit-card-actions">
+        <Link className="button neutral" to="/tarjetas"><Icon name="card" size={18} /> Tarjetas</Link>
+        <button className="button neutral" onClick={add}><Icon name="plus" size={18} /> Nueva cuenta</button>
+      </div>
+    </header>
+    {!resource?.data ? <Notice error={resource?.error} retry={refresh} /> : <div className="collection-grid">
+      {resource.data.map(item => <article className="panel collection-card account-card" key={item.id}>
+        <div className="category-card-head">
+          <span className="tile lime"><Icon name={item.icon} /></span>
+          <button className="icon-button" aria-label={'Cambiar icono de ' + item.name}
+            title="Cambiar icono" onClick={() => changeIcon(item)}><Icon name="edit" size={18} /></button>
+        </div>
+        <h2>{item.name}</h2><p>{accountKinds[item.kind]} · {item.currency}</p>
+        <div className="account-card-balance"><small>Saldo actual</small><strong>{money(item.balance, item.currency)}</strong></div>
+      </article>)}
+    </div>}
+  </>;
+}
+
+export function CategoriesPage({ categories, add, changeIcon }: {
+  categories: Category[]; add: () => void; changeIcon: (category: Category) => void;
+}) {
+  return <>
+    <header className="page-heading">
+      <div><h1>Categorías</h1><p>Agrupá tus movimientos para encontrarlos más fácil.</p></div>
+      <button className="button neutral" onClick={add}><Icon name="plus" size={18} /> Nueva categoría</button>
     </header>
     <div className="collection-grid">
-      {accountPage ? accounts.map(item => <article className="panel collection-card" key={item.id}>
-        <span className="tile lime"><Icon name="wallet" /></span>
-        <h2>{item.name}</h2><p>{accountKinds[item.kind]} · {item.currency}</p><small>Saldo inicial</small><strong>{money(item.openingMinor, item.currency)}</strong>
-      </article>) : categories.map(item => <article className="panel collection-card" key={item.id}>
+      {categories.map(item => <article className="panel collection-card" key={item.id}>
         <div className="category-card-head">
           <span className={'tile ' + (item.kind === 'INCOME' ? 'lime' : 'lavender')}><Icon name={item.icon} /></span>
-          {changeIcon && <button className="icon-button" aria-label={'Cambiar icono de ' + item.name}
-            title="Cambiar icono" onClick={() => changeIcon(item)}><Icon name="edit" size={18} /></button>}
+          <button className="icon-button" aria-label={'Cambiar icono de ' + item.name}
+            title="Cambiar icono" onClick={() => changeIcon(item)}><Icon name="edit" size={18} /></button>
         </div>
         <h2>{item.name}</h2><p>{item.kind === 'INCOME' ? 'Ingreso' : 'Gasto'}</p>
       </article>)}

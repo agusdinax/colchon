@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { parseMinor } from '../../../packages/domain/money.js';
 import { api, requestId, localDate, message, minorInput } from './client';
-import { CategoryIconPicker } from './CategoryIconPicker';
+import { EntryIconPicker } from './EntryIconPicker';
 import { Icon } from './icons';
 import { Modal } from './ui';
 import type { Account, AccountKind, Category, Currency, Kind, Movement, User } from './types';
@@ -97,7 +97,7 @@ export function MovementForm({ accounts, categories, user, initial, original, do
 }
 
 export function SetupForm({ type, user, original, done, close }: {
-  type: 'accounts' | 'categories'; user: User; original?: Category; done: () => void; close: () => void;
+  type: 'accounts' | 'categories'; user: User; original?: Account | Category; done: () => void; close: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -106,13 +106,13 @@ export function SetupForm({ type, user, original, done, close }: {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
     const currency = values.currency as Currency;
-    const openingMinor = accounts ? parseMinor(String(values.opening || '0'), currency) : 0;
+    const openingMinor = accounts && !original ? parseMinor(String(values.opening || '0'), currency) : 0;
     if (openingMinor === null) return setError('Revisá el saldo inicial y sus decimales.');
-    const data = accounts ? { name: values.name, kind: values.kind, currency, openingMinor } : values;
+    const data = accounts ? { name: values.name, kind: values.kind, currency, openingMinor, icon: values.icon } : values;
     setBusy(true);
     setError('');
     try {
-      if (original) await api('/categories/' + original.id, { method: 'PATCH', data: { icon: values.icon } });
+      if (original) await api('/' + type + '/' + original.id, { method: 'PATCH', data: { icon: values.icon } });
       else await api('/' + type, { method: 'POST', data });
       done();
     }
@@ -129,11 +129,11 @@ export function SetupForm({ type, user, original, done, close }: {
             : <><option value="EXPENSE">Gasto</option><option value="INCOME">Ingreso</option></>}
         </select></label>
       </>}
-      {accounts && <>
+      {accounts && !original && <>
         <label>Moneda<select name="currency" defaultValue={user.currency}><CurrencyOptions /></select></label>
         <label>Saldo inicial<input name="opening" inputMode="decimal" placeholder="0,00" /></label>
       </>}
-      {!accounts && <CategoryIconPicker initial={original?.icon} />}
+      <EntryIconPicker type={type} initial={original?.icon} />
       {error && <p className="notice error" role="alert">{error}</p>}
       <button className="button primary stretch" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button>
     </form>

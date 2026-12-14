@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
-import { defaultCategoryIcon } from '../../../../packages/domain/category-icons.js';
+import { defaultAccountIcon, defaultCategoryIcon } from '../../../../packages/domain/category-icons.js';
 import { FinancialAccount, Category, Transaction } from '../models/index.js';
 import { ApiError } from '../middleware/errors.js';
 import { audit } from './security.js';
 
-export const accountView = ({ id, name, currency, openingMinor, kind }) => ({ id, name, currency, openingMinor, kind });
+export const accountView = ({ id, name, currency, openingMinor, kind, icon }) =>
+  ({ id, name, currency, openingMinor, kind, icon: icon ?? defaultAccountIcon(kind) });
 export const categoryView = ({ id, name, kind, icon }) => ({ id, name, kind, icon: icon ?? defaultCategoryIcon(name) });
 export const movementView = ({ id, date, accountId, categoryId, description, currency, amountMinor, kind, plannedPaymentId }) =>
   ({ id, date, accountId: String(accountId), categoryId: String(categoryId), description, currency, amountMinor, kind, plannedPaymentId: plannedPaymentId?.toString() });
@@ -60,38 +61,51 @@ export async function changeMovement({ spaceId, userId }, id, input) {
   });
 }
 
+async function summarizeAccounts(accounts, scope, session, month) {
+  const monthGroup = month ? { inMonth: { $eq: [{ $substrBytes: ['$date', 0, 7] }, month] } } : {};
+  const grouped = await Transaction.aggregate([
+    { $match: { ...scope, accountId: { $in: accounts.map(account => account._id) } } },
+    { $group: {
+      _id: { accountId: '$accountId', kind: '$kind', ...monthGroup },
+      total: { $sum: { $toDecimal: '$amountMinor' } },
+    } },
+  ]).session(session);
+  const balances = new Map(accounts.map(account => [account.id, BigInt(account.openingMinor)]));
+  let income = 0n;
+  let expense = 0n;
+  for (const { _id: { accountId, kind, inMonth }, total } of grouped) {
+    const amount = BigInt(total.toString());
+    const id = String(accountId);
+    if (kind === 'INCOME') {
+      balances.set(id, balances.get(id) + amount);
+      if (inMonth) income += amount;
+    } else {
+      balances.set(id, balances.get(id) - amount);
+      if (inMonth) expense += amount;
+    }
+  }
+  return {
+    balance: [...balances.values()].reduce((sum, value) => sum + value, 0n).toString(),
+    income: income.toString(), expense: expense.toString(),
+    accounts: accounts.map(account => ({ ...accountView(account), balance: balances.get(account.id).toString() })),
+  };
+}
+
+export async function listAccountBalances(spaceId, limit) {
+  return mongoose.connection.transaction(async session => {
+    const accounts = await FinancialAccount.find({ spaceId }).sort({ name: 1 }).limit(limit).session(session);
+    const result = await summarizeAccounts(accounts, { spaceId, deletedAt: null }, session);
+    return result.accounts;
+  }, { readConcern: { level: 'snapshot' } });
+}
+
 export async function dashboard(spaceId, currency, month) {
   return mongoose.connection.transaction(async session => {
     const accounts = await FinancialAccount.find({ spaceId, currency }).sort({ createdAt: 1 }).session(session);
     const scoped = { spaceId, currency, deletedAt: null };
-    const grouped = await Transaction.aggregate([
-      { $match: scoped },
-      { $group: {
-        _id: { accountId: '$accountId', kind: '$kind', inMonth: { $eq: [{ $substrBytes: ['$date', 0, 7] }, month] } },
-        total: { $sum: { $toDecimal: '$amountMinor' } },
-      } },
-    ]).session(session);
-    const balances = new Map(accounts.map(account => [account.id, BigInt(account.openingMinor)]));
-    let income = 0n;
-    let expense = 0n;
-    for (const { _id: { accountId, kind, inMonth }, total } of grouped) {
-      const amount = BigInt(total.toString());
-      const id = String(accountId);
-      if (kind === 'INCOME') {
-        balances.set(id, balances.get(id) + amount);
-        if (inMonth) income += amount;
-      } else {
-        balances.set(id, balances.get(id) - amount);
-        if (inMonth) expense += amount;
-      }
-    }
+    const result = await summarizeAccounts(accounts, scoped, session, month);
     const recent = await Transaction.find({ ...scoped, date: { $regex: '^' + month + '-' } })
       .sort({ date: -1, _id: -1 }).limit(5).session(session);
-    return {
-      balance: [...balances.values()].reduce((sum, value) => sum + value, 0n).toString(),
-      income: income.toString(), expense: expense.toString(),
-      accounts: accounts.map(account => ({ ...accountView(account), balance: balances.get(account.id).toString() })),
-      recent: recent.map(movementView)
-    };
+    return { ...result, recent: recent.map(movementView) };
   }, { readConcern: { level: 'snapshot' } });
 }

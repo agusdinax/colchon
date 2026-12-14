@@ -1,3 +1,4 @@
+import { invite } from './planning-invitations.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { FinancialSpace, PlannedPayment, PlanningShare, Transaction } from '../models/index.js';
@@ -23,10 +24,20 @@ export function dateInZone(timeZone, now = new Date()) {
   return new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
 }
 
+function paidAmount(record) {
+  return record.paidMinor ?? (record.state === 'PAID' ? record.shareMinor : 0);
+}
+
+function otherPaidAmount(record) {
+  return record.otherPaidMinor ?? (record.otherPaidDate ? record.totalMinor - record.shareMinor : 0);
+}
+
 export function paymentView(record, today) {
-  const { id, name, description, currency, totalMinor, shareMinor, shared, splitMode, payWith, dueDate, reminderDays, remindOn, state, paidDate, otherPaidDate } = record;
+  const { id, name, description, currency, totalMinor, shareMinor, shared, splitMode, payWith, dueDate, reminderDays, remindOn, state, paidDate, otherPaidDate, cardId, statementMonth } = record;
   return {
     id, name, description: description ?? '', currency, totalMinor, shareMinor, shared, payWith, dueDate, reminderDays, paidDate,
+    paidMinor: paidAmount(record), otherPaidMinor: shared ? otherPaidAmount(record) : undefined,
+    cardId: cardId?.toString(), statementMonth,
     splitMode: shared ? splitMode ?? 'EQUAL' : undefined,
     otherMinor: shared ? totalMinor - shareMinor : undefined,
     otherPaidDate: shared ? otherPaidDate : undefined,
@@ -36,6 +47,12 @@ export function paymentView(record, today) {
 }
 
 function fields({ otherMinor, ...input }) {
+  if (otherMinor !== undefined && (!input.shared || otherMinor >= input.totalMinor)) {
+    throw new ApiError(400, 'INVALID_SPLIT', 'La parte de la otra persona debe ser menor al total y mayor a cero.');
+  }
+  if (input.shared && input.totalMinor < 2) {
+    throw new ApiError(400, 'INVALID_SPLIT', 'El total es demasiado chico para dividirlo en dos partes.');
+  }
   return {
     ...input, payWith: input.shared ? input.payWith : '',
     splitMode: input.shared && otherMinor !== undefined ? 'CUSTOM' : 'EQUAL',
@@ -60,24 +77,39 @@ async function ensureCapacity(spaceId, date, session) {
 const missing = () => new ApiError(404, 'NOT_FOUND', 'El gasto planificado no está disponible.');
 const closed = () => new ApiError(409, 'PAYMENT_CLOSED', 'Este gasto ya está pagado o cancelado.');
 
+export async function insertPlannedPayment(context, { inviteEmail, ...input }, session, statement) {
+  const { spaceId, userId } = context;
+  await ensureCapacity(spaceId, input.dueDate, session);
+  const [record] = await PlannedPayment.create([{
+    ...fields(input), ...statement, spaceId, authorId: userId, state: 'PENDING',
+  }], { session });
+  await audit(session, userId, spaceId, 'planning:create', record.id);
+  if (inviteEmail) await invite(context, record.id, inviteEmail, session);
+  return record;
+}
+
 export async function createPlannedPayment(context, input) {
-  const { spaceId, userId, today } = context;
   return mongoose.connection.transaction(async session => {
-    await ensureCapacity(spaceId, input.dueDate, session);
-    const [record] = await PlannedPayment.create([{
-      ...fields(input), spaceId, authorId: userId, state: 'PENDING',
-    }], { session });
-    await audit(session, userId, spaceId, 'planning:create', record.id);
-    return paymentView(record, today);
+    const record = await insertPlannedPayment(context, input, session);
+    return paymentView(record, context.today);
   });
 }
 
-export async function changePlannedPayment({ spaceId, userId, today }, id, input) {
+export async function changePlannedPayment(context, id, input) {
+  const { spaceId, userId, today } = context;
+  const { inviteEmail, ...payment } = input ?? {};
   return mongoose.connection.transaction(async session => {
     const record = await PlannedPayment.findOne({ _id: id, spaceId }).session(session);
     if (!record) throw missing();
     if (record.state !== 'PENDING') throw closed();
-    const next = input ? fields(input) : null;
+    const next = input ? fields(payment) : null;
+    if (record.cardId && next && next.currency !== record.currency) {
+      throw new ApiError(400, 'CARD_CURRENCY_MISMATCH', 'El resumen tiene que conservar la moneda de la tarjeta.');
+    }
+    if (paidAmount(record) > 0 && (!next || next.currency !== record.currency || next.totalMinor !== record.totalMinor
+      || next.shared !== record.shared || next.shareMinor !== record.shareMinor)) {
+      throw new ApiError(409, 'PART_ALREADY_PAID', 'El gasto tiene un pago registrado. Conservá los importes, la moneda y la división.');
+    }
     if (record.otherPaidDate && (!next || !next.shared || next.currency !== record.currency
       || next.totalMinor !== record.totalMinor || next.shareMinor !== record.shareMinor)) {
       throw new ApiError(409, 'OTHER_PART_PAID', 'Para cambiar el importe, la división o cancelar el gasto, primero corregí el estado de la otra parte.');
@@ -93,40 +125,130 @@ export async function changePlannedPayment({ spaceId, userId, today }, id, input
     record.set(next ?? { state: 'CANCELLED' });
     await record.save({ session });
     await audit(session, userId, spaceId, input ? 'planning:update' : 'planning:cancel', id);
+    if (inviteEmail) await invite(context, id, inviteEmail, session);
     return paymentView(record, today);
   });
 }
 
-export async function recordPlannedPayment({ spaceId, userId, today }, id, input) {
+async function paymentPlan({ spaceId, userId }, id, asRecipient, session) {
+  const share = asRecipient ? await PlanningShare.findOne({ _id: id, recipientId: userId, state: 'ACCEPTED' }).session(session) : null;
+  if (asRecipient && !share) throw missing();
+  const record = await PlannedPayment.findOne(share
+    ? { _id: share.paymentId, spaceId: share.spaceId, shared: true }
+    : { _id: id, spaceId }).session(session);
+  if (!record) throw missing();
+  return record;
+}
+
+const receiptView = ({ id, date, amountMinor, accountId, categoryId }) =>
+  ({ id, date, amountMinor, accountId: String(accountId), categoryId: String(categoryId) });
+
+export async function listPaymentReceipts(context, id, asRecipient = false) {
+  const record = await paymentPlan(context, id, asRecipient);
+  const transactions = await Transaction.find({
+    spaceId: context.spaceId, plannedPaymentId: record._id, deletedAt: null,
+  }).sort({ date: -1, _id: -1 });
+  return transactions.map(receiptView);
+}
+
+export async function editPaymentReceipt(context, id, receiptId, input, asRecipient = false) {
+  const { spaceId, userId, today } = context;
+  if (input.date > today) throw new ApiError(400, 'FUTURE_PAYMENT', 'Ingresá la fecha del pago realizado.');
+  await mongoose.connection.transaction(async session => {
+    const record = await paymentPlan(context, id, asRecipient, session);
+    if (record.state === 'CANCELLED') throw closed();
+    const filter = { spaceId, plannedPaymentId: record._id, deletedAt: null };
+    const receipt = await Transaction.findOne({ ...filter, _id: receiptId }).session(session);
+    if (!receipt) throw missing();
+
+    const previous = asRecipient ? record.otherLedgerPaidMinor ?? 0 : paidAmount(record);
+    const target = asRecipient ? record.totalMinor - record.shareMinor : record.shareMinor;
+    const paid = previous - receipt.amountMinor + input.amountMinor;
+    if (paid > target) throw new ApiError(400, 'INVALID_PAYMENT_AMOUNT', 'El total pagado no puede superar tu parte.');
+    const currency = await validateReferences(spaceId, { ...input, kind: 'EXPENSE' }, session);
+    if (currency !== record.currency) throw new ApiError(400, 'CURRENCY_MISMATCH', 'Elegí una cuenta con la misma moneda que el gasto.');
+
+    receipt.set(input);
+    await receipt.save({ session });
+    const latest = await Transaction.findOne(filter).sort({ date: -1, _id: -1 }).session(session);
+    if (asRecipient) {
+      const reported = otherPaidAmount(record);
+      const manual = reported > previous;
+      record.set({
+        otherLedgerPaidMinor: paid, otherPaidMinor: manual ? Math.max(reported, paid) : paid,
+        otherPaidDate: manual && reported > paid ? record.otherPaidDate : latest.date,
+      });
+    } else {
+      record.set({ paidMinor: paid, paidDate: latest.date, state: paid === target ? 'PAID' : 'PENDING' });
+    }
+    // Serialize edits with new payments, other edits and access removal.
+    record.sharingRevision = (record.sharingRevision ?? 0) + 1;
+    await record.save({ session });
+    await audit(session, userId, spaceId, 'transactions:update', receipt.id);
+    await audit(session, userId, record.spaceId, 'planning:edit_payment', record.id);
+  });
+}
+
+export async function recordPlannedPayment({ spaceId, userId, today }, id, { requestId, amountMinor, ...input }, asRecipient = false) {
   if (input.date > today) throw new ApiError(400, 'FUTURE_PAYMENT', 'Ingresá la fecha del pago realizado.');
   return mongoose.connection.transaction(async session => {
-    const record = await PlannedPayment.findOne({ _id: id, spaceId }).session(session);
-    if (!record) throw missing();
+    const record = await paymentPlan({ spaceId, userId }, id, asRecipient, session);
+    const matches = transaction => transaction?.plannedPaymentId?.toString() === record.id
+      && transaction.accountId.toString() === input.accountId
+      && transaction.categoryId.toString() === input.categoryId && transaction.date === input.date;
+    if (requestId) {
+      const existing = await Transaction.findOne({ requestId, spaceId }).session(session);
+      if (existing) {
+        if (matches(existing) && existing.amountMinor === amountMinor) return paymentView(record, today);
+        throw new ApiError(409, 'REQUEST_CONFLICT', 'Este intento ya se procesó con datos distintos.');
+      }
+    }
     if (record.state === 'CANCELLED') throw closed();
-    if (record.state === 'PAID') {
-      const existing = await Transaction.findOne({ _id: record.transactionId, spaceId }).session(session);
-      if (existing?.accountId.toString() === input.accountId && existing.categoryId.toString() === input.categoryId && existing.date === input.date) {
+    if (!asRecipient && record.state === 'PAID') {
+      if (!requestId && matches(await Transaction.findOne({ _id: record.transactionId, spaceId }).session(session))) {
         return paymentView(record, today);
       }
       throw closed();
     }
-    const movement = { ...input, kind: 'EXPENSE', description: record.name, amountMinor: record.shareMinor };
+
+    const previous = asRecipient ? record.otherLedgerPaidMinor ?? 0 : paidAmount(record);
+    const target = asRecipient ? record.totalMinor - record.shareMinor : record.shareMinor;
+    const remaining = target - previous;
+    if (remaining <= 0) throw closed();
+    const amount = amountMinor ?? remaining;
+    if (amount > remaining || (!record.shared && amount !== remaining)) {
+      throw new ApiError(400, 'INVALID_PAYMENT_AMOUNT', 'El importe tiene que ser mayor a cero y no superar lo pendiente.');
+    }
+    const movement = { ...input, kind: 'EXPENSE', description: record.name, amountMinor: amount };
     const currency = await validateReferences(spaceId, movement, session);
     if (currency !== record.currency) {
       throw new ApiError(400, 'CURRENCY_MISMATCH', 'Elegí una cuenta con la misma moneda que el gasto.');
     }
-    const [transaction] = await Transaction.create([{
-      ...movement, currency, spaceId, authorId: userId, requestId: randomUUID(), plannedPaymentId: record.id,
-    }], { session });
-    record.set({ state: 'PAID', paidDate: input.date, transactionId: transaction.id });
+    const paid = previous + amount;
+    const full = paid === target;
+    const transactionId = new mongoose.Types.ObjectId();
+    if (asRecipient) {
+      const reported = otherPaidAmount(record);
+      record.set({
+        otherLedgerPaidMinor: paid, otherLedgerPayerId: userId, otherPaidMinor: Math.max(paid, reported),
+        otherPaidDate: paid >= reported ? input.date : record.otherPaidDate,
+      });
+    } else {
+      record.set({ state: full ? 'PAID' : 'PENDING', paidDate: input.date, paidMinor: paid, transactionId });
+    }
     await record.save({ session });
-    await audit(session, userId, spaceId, 'transactions:create', transaction.id);
-    await audit(session, userId, spaceId, 'planning:mark_paid', record.id);
+    await Transaction.create([{
+      _id: transactionId, ...movement, currency, spaceId, authorId: userId,
+      requestId: requestId ?? randomUUID(), plannedPaymentId: record.id,
+    }], { session });
+    await audit(session, userId, spaceId, 'transactions:create', transactionId);
+    await audit(session, userId, record.spaceId, asRecipient ? 'planning:record_recipient_payment'
+      : full ? 'planning:mark_paid' : 'planning:record_partial_payment', record.id);
     return paymentView(record, today);
   });
 }
 
-export async function changeOtherPayment({ spaceId, userId, today }, targetId, date, asRecipient = false) {
+export async function changeOtherPayment({ spaceId, userId, today }, targetId, { date, amountMinor }, asRecipient = false) {
   if (date && date > today) throw new ApiError(400, 'FUTURE_PAYMENT', 'Ingresá la fecha en que se pagó o se entregó el dinero.');
   return mongoose.connection.transaction(async session => {
     let filter = { _id: targetId, spaceId };
@@ -138,9 +260,16 @@ export async function changeOtherPayment({ spaceId, userId, today }, targetId, d
     const record = await PlannedPayment.findOne({ ...filter, shared: true }).session(session);
     if (!record) throw missing();
     if (record.state === 'CANCELLED') throw closed();
-    if ((record.otherPaidDate ?? null) === date) return;
+    const share = record.totalMinor - record.shareMinor;
+    const paid = date ? amountMinor ?? share : 0;
+    if (paid > share) throw new ApiError(400, 'INVALID_PAYMENT_AMOUNT', 'El importe no puede superar la parte acordada.');
+    if (paid < (record.otherLedgerPaidMinor ?? 0)) {
+      throw new ApiError(409, 'RECIPIENT_PAYMENT_RECORDED', 'El importe no puede ser menor a los pagos ya registrados en Movimientos.');
+    }
+    if ((record.otherPaidDate ?? null) === date && otherPaidAmount(record) === paid) return;
     record.otherPaidDate = date ?? undefined;
+    record.otherPaidMinor = paid;
     await record.save({ session });
-    await audit(session, userId, record.spaceId, date ? 'planning:mark_other_paid' : 'planning:clear_other_payment', record.id);
+    await audit(session, userId, record.spaceId, date ? 'planning:record_other_payment' : 'planning:clear_other_payment', record.id);
   });
 }

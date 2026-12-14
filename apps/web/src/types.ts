@@ -1,4 +1,4 @@
-import type { CATEGORY_ICONS } from '../../../packages/domain/category-icons.js';
+import type { ACCOUNT_ICONS, CATEGORY_ICONS } from '../../../packages/domain/category-icons.js';
 
 export type Currency = 'ARS' | 'USD' | 'USDT';
 export type Kind = 'INCOME' | 'EXPENSE';
@@ -13,13 +13,16 @@ export interface User {
   timeZone: string;
 }
 export interface Profile { user: User; space: { name: string } }
+export type AccountIcon = typeof ACCOUNT_ICONS[number];
 export interface Account {
   id: string;
   name: string;
   currency: Currency;
   kind: AccountKind;
   openingMinor: number;
+  icon: AccountIcon;
 }
+export interface AccountBalance extends Account { balance: string }
 export type CategoryIcon = typeof CATEGORY_ICONS[number];
 export interface Category { id: string; name: string; kind: Kind; icon: CategoryIcon }
 export interface MovementInput {
@@ -35,7 +38,7 @@ export interface Dashboard {
   balance: string;
   income: string;
   expense: string;
-  accounts: (Account & { balance: string })[];
+  accounts: AccountBalance[];
   recent: Movement[];
 }
 export interface Cursor { id: string; date: string }
@@ -50,6 +53,7 @@ export interface PlannedPayment {
   currency: Currency;
   totalMinor: number;
   shareMinor: number;
+  paidMinor: number;
   shared: boolean;
   splitMode?: 'EQUAL' | 'CUSTOM';
   otherMinor?: number;
@@ -58,9 +62,12 @@ export interface PlannedPayment {
   reminderDays: number;
   paidDate?: string;
   otherPaidDate?: string;
+  otherPaidMinor?: number;
   status: PlanningStatus;
   alert: boolean;
   invitation?: PlanningInvitation;
+  cardId?: string;
+  statementMonth?: string;
 }
 export interface PlanningAlerts { items: PlannedPayment[]; total: number }
 
@@ -77,6 +84,7 @@ export interface IncomingInvitation {
   currency: Currency;
 }
 export interface SharedPlanning {
+  sent: (PlanningInvitation & { id: string; paymentId: string; name: string; dueDate: string; currency: Currency })[];
   invitations: IncomingInvitation[];
   accepted: (IncomingInvitation & {
     description: string;
@@ -84,8 +92,24 @@ export interface SharedPlanning {
     shareMinor: number;
     ownerStatus: 'PENDING' | 'PAID' | 'CANCELLED';
     ownerPaidDate?: string;
+    ownerPaidMinor: number;
     otherPaidDate?: string;
+    otherPaidMinor?: number;
+    otherLedgerPaidMinor: number;
   })[];
 }
 
-export interface PlannedMonth { month: string; currencies: Currency[] }
+
+export interface CreditCard {
+  id: string;
+  name: string;
+  description: string;
+  issuer: string;
+  lastFour: string;
+  currency: Currency;
+  closingDay: number;
+  dueDay: number;
+}
+export interface CreditCardWithStatement extends CreditCard { statement: PlannedPayment | null }
+
+export type PaymentReceipt = Pick<Movement, 'id' | 'date' | 'amountMinor' | 'accountId' | 'categoryId'>;

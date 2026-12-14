@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { money, shortDate } from './client';
 import type { Currency, PlanningStatus } from './types';
 
-const statusCopy: Record<PlanningStatus, string> = {
+export const paymentStatusLabels: Record<PlanningStatus, string> = {
   PENDING: 'Pendiente', OVERDUE: 'Vencido', PAID: 'Pagado', CANCELLED: 'Cancelado',
 };
 
@@ -11,15 +11,16 @@ interface PaymentPart {
   status: PlanningStatus;
   amountMinor?: number;
   paidDate?: string;
+  paidMinor?: number;
 }
 
-export function PlannedPaymentCard({ name, description, currency, dueDate, totalMinor, parts, details, actions }: {
-  name: string; description?: string; currency: Currency; dueDate: string; totalMinor: number;
+export function PlannedPaymentCard({ id, highlighted, name, description, currency, dueDate, totalMinor, parts, details, actions }: {
+  id?: string; highlighted?: boolean; name: string; description?: string; currency: Currency; dueDate: string; totalMinor: number;
   parts: PaymentPart[]; details?: ReactNode; actions?: ReactNode;
 }) {
   const split = parts.length > 1;
   const overdue = parts.some(part => part.status === 'OVERDUE');
-  return <li className="planned-payment-card">
+  return <li id={id} className={'planned-payment-card' + (highlighted ? ' payment-card-highlighted' : '')}>
     <div className="payment-card-heading">
       <time className={'payment-date' + (overdue ? ' payment-date-overdue' : '')} dateTime={dueDate}
         aria-label={'Vencimiento: ' + shortDate(dueDate)}>
@@ -41,8 +42,11 @@ export function PlannedPaymentCard({ name, description, currency, dueDate, total
         {split && <span className="payment-part-label">{part.label}</span>}
         {part.amountMinor !== undefined && <strong className="payment-part-amount">{money(part.amountMinor, currency)}</strong>}
         <div className="payment-part-state">
-          <span className={'payment-status payment-' + part.status.toLowerCase()}>{statusCopy[part.status]}</span>
+          <span className={'payment-status payment-' + part.status.toLowerCase()}>{part.status !== 'CANCELLED' && part.status !== 'PAID' && part.paidMinor ? 'Pago parcial' : paymentStatusLabels[part.status]}</span>
           {part.paidDate && <time dateTime={part.paidDate}>{shortDate(part.paidDate)}</time>}
+          {part.status !== 'CANCELLED' && part.status !== 'PAID' && part.paidMinor && part.amountMinor !== undefined
+            ? <small>Pagado {money(part.paidMinor, currency)} · Falta {money(part.amountMinor - part.paidMinor, currency)}</small>
+            : null}
         </div>
       </div>)}
     </div>

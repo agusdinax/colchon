@@ -5,6 +5,7 @@ import express from 'express';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
 import { rateLimit } from 'express-rate-limit';
+import { cardRoutes } from './modules/cards.routes.js';
 import { authRoutes } from './modules/auth.routes.js';
 import { planningRoutes } from './modules/planning.routes.js';
 import { ledgerRoutes } from './modules/ledger.routes.js';
@@ -43,11 +44,12 @@ export function createApp(config) {
     }
     next();
   }, rateLimit({
-    limit: 240, windowMs: 60_000, standardHeaders: 'draft-8', legacyHeaders: false,
+    limit: config.testing ? 2_000 : 240, windowMs: 60_000, standardHeaders: 'draft-8', legacyHeaders: false,
     message: { code: 'RATE_LIMITED', message: 'Hay demasiadas solicitudes. Volvé a intentar en un minuto.' },
   }), express.json({ limit: '16kb', strict: true, inflate: false }));
   const sessionHandlers = sessions(config);
   app.use('/api/auth', authRoutes(sessionHandlers));
+  app.use('/api/cards', cardRoutes(sessionHandlers));
   app.use('/api/planning', planningRoutes(sessionHandlers));
   app.use('/api', ledgerRoutes(sessionHandlers));
   app.use('/api', (req, res, next) => next(new ApiError(404, 'NOT_FOUND', 'La ruta no existe.')));

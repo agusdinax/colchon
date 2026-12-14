@@ -9,13 +9,14 @@ Una sesión válida carga el usuario y su espacio personal mediante `FinancialSp
 | Espacio personal | Leer |
 | Cuentas y categorías | Leer y crear |
 | Movimientos | Leer, crear, actualizar y eliminar lógicamente |
+| Tarjetas | Leer, crear, editar y vincular resúmenes a gastos del espacio propio |
 | Planificación | Leer, crear, editar, cancelar y registrar pagos propios |
 | Perfil | Leer y actualizar preferencias, cambiar contraseña |
 | Sesiones | Leer y revocar propias |
 
 ## Invitación a un gasto planificado
 
-El propietario puede invitar a otra cuenta existente a un gasto dividido. El servidor vincula la invitación al ID de esa cuenta. Solo el destinatario puede responderla. Una invitación pendiente muestra el título, el remitente y el vencimiento. Tras aceptar, el destinatario consulta la descripción, el total, su parte y el estado del gasto en el mes correspondiente. El propietario puede quitar el acceso. Cuentas, categorías, movimientos, avisos privados y otros gastos quedan fuera de esa vista. Confirmar un pago desde la planificación propia registra exclusivamente la parte del propietario. El propietario puede confirmar o corregir si la otra persona pagó o entregó el dinero. El destinatario con una invitación aceptada puede actualizar ese mismo estado para su parte. Cada cambio se audita y deja intactos los movimientos de ambas cuentas.
+El propietario puede invitar a otra cuenta existente a un gasto dividido. El servidor vincula la invitación al ID de esa cuenta. Solo el destinatario puede responderla. Una invitación pendiente muestra el título, el remitente y el vencimiento. Tras aceptar, el destinatario consulta la descripción, el total, su parte y el estado del gasto en el mes correspondiente. El propietario puede quitar el acceso. Cuentas, categorías, movimientos, avisos privados y otros gastos quedan fuera de esa vista. Si el gasto es un resumen, la invitación comparte el gasto vinculado. La descripción privada de la tarjeta, su emisor y sus últimos dígitos quedan en el espacio del titular. Confirmar un pago desde la planificación propia registra exclusivamente la parte del propietario. El propietario puede confirmar o corregir si la otra persona pagó o entregó el dinero. El destinatario con una invitación aceptada puede actualizar ese mismo estado para su parte. Cada cambio se audita y deja intactos los movimientos de ambas cuentas.
 
 ## Diseño para colaboración
 

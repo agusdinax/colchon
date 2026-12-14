@@ -28,6 +28,13 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Registrar pago de Alquiler' }).click();
   await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Hogar' });
+  await page.getByLabel('Importe de este pago').fill('100000');
+  await page.getByRole('button', { name: 'Confirmar pago' }).click();
+  const myPart = page.getByRole('group', { name: 'Mi parte' });
+  await expect(myPart.getByText('Pago parcial', { exact: true })).toBeVisible();
+  await expect(myPart.getByText('Pagado $100.000 · Falta $325.000')).toBeVisible();
+  await page.getByRole('button', { name: 'Registrar pago de Alquiler' }).click();
+  await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Hogar' });
   await page.getByRole('button', { name: 'Confirmar pago' }).click();
   await expect(page.getByText('Pagado', { exact: true })).toBeVisible();
   const list = page.getByRole('group', { name: 'Filtrar gastos del mes' });
@@ -38,6 +45,12 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await expect(page.getByText('No hay gastos con ese estado')).toBeVisible();
   await list.getByRole('button', { name: 'Pendientes', exact: true }).click();
   await page.getByRole('button', { name: 'Marcar otra parte como pagada de Alquiler' }).click();
+  await page.getByLabel('Estado del pago').selectOption('partial');
+  await page.getByLabel('Importe pagado hasta ahora').fill('200000');
+  await page.getByRole('button', { name: 'Guardar estado' }).click();
+  await expect(other.getByText('Pagado $200.000 · Falta $225.000')).toBeVisible();
+  await page.getByRole('button', { name: 'Cambiar estado de la otra parte de Alquiler' }).click();
+  await page.getByLabel('Estado del pago').selectOption('paid');
   await page.getByRole('button', { name: 'Guardar estado' }).click();
   await expect(page.getByText('No hay gastos con ese estado')).toBeVisible();
   await list.getByRole('button', { name: 'Pagados', exact: true }).click();
@@ -48,7 +61,17 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
 
   await nav.getByRole('link', { name: 'Inicio' }).click();
   await expect(alerts.getByText('No tenés vencimientos para recordar hoy.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Ver pago Alquiler' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ver pago Alquiler' })).toHaveCount(2);
+
+  await nav.getByRole('link', { name: 'Planificar' }).click();
+  await page.getByRole('button', { name: 'Planificar gasto' }).click();
+  await page.getByLabel('Qué tenés que pagar').fill('Servicio propio');
+  await page.getByLabel('Importe total').fill('50000');
+  await page.getByRole('button', { name: 'Guardar gasto planificado' }).click();
+  const summary = page.getByRole('region', { name: 'Resumen de planificación' });
+  await expect(summary.getByRole('article').filter({ hasText: 'Total del mes' })).toContainText('$900.000');
+  await expect(summary.getByRole('article').filter({ hasText: 'Pagos compartidos' })).toContainText('$850.000');
+  await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' })).toContainText('$50.000');
 });
 
 test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, browser }) => {
@@ -87,14 +110,14 @@ test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, 
     await page.getByLabel('Dividir este gasto').check();
     await page.getByLabel('Cómo se divide').selectOption('CUSTOM');
     await page.getByLabel('Cuánto paga la otra persona').fill('3500');
+    await page.getByLabel('Correo para invitar').fill(recipient);
     await page.getByRole('button', { name: 'Guardar gasto planificado' }).click();
     await expect(page.getByText('Plan de fibra y equipo')).toBeVisible();
-    await page.getByRole('button', { name: 'Compartir Internet compartido' }).click();
-    await page.getByLabel('Correo de su cuenta de Colchón').fill(recipient);
-    await page.getByRole('button', { name: 'Enviar invitación' }).click();
-    await expect(page.getByText('Invitación pendiente')).toBeVisible();
+    const sent = page.locator('.shared-planning');
+    await expect(sent.getByRole('heading', { name: 'Compartidos por mí' })).toBeVisible();
+    await expect(sent.getByText(/Invitación pendiente/)).toBeVisible();
 
-    await secondPage.reload();
+    await secondPage.getByRole('button', { name: 'Actualizar compartidos' }).click();
     await secondPage.getByRole('button', { name: 'Aceptar Internet compartido' }).click();
     await expect(secondPage.getByText('Invitación aceptada.', { exact: true })).toBeVisible();
     await expectMonth(secondPage, future);
@@ -103,26 +126,48 @@ test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, 
     const recipientPart = shared.getByRole('group', { name: 'Mi parte' });
     const senderPart = shared.getByRole('group', { name: 'Agus' });
     await expect(shared.getByText('Plan de fibra y equipo')).toBeVisible();
+    await secondPage.getByRole('button', { name: 'Mes anterior' }).click();
+    await expectMonth(secondPage, current);
+    await expect(shared.getByText('Plan de fibra y equipo')).toBeVisible();
+    await expect(secondPage.getByLabel('Período de gastos compartidos')).toHaveCount(0);
     await expect(recipientPart.getByText(/3[.]?500/)).toBeVisible();
-    await secondPage.getByRole('button', { name: 'Marcar mi parte como pagada de Internet compartido' }).click();
-    await secondPage.getByRole('button', { name: 'Guardar estado' }).click();
+    await secondPage.getByRole('button', { name: 'Mes siguiente' }).click();
+    const summary = secondPage.getByRole('region', { name: 'Resumen de planificación' });
+    await expect(summary.getByRole('article').filter({ hasText: 'Total del mes' })).toContainText('$10.000');
+    await expect(summary.getByRole('article').filter({ hasText: 'Pagos compartidos' })).toContainText('$10.000');
+    await secondPage.getByRole('button', { name: 'Registrar mi pago de Internet compartido' }).click();
+    await secondPage.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Hogar' });
+    await secondPage.getByRole('button', { name: 'Confirmar pago' }).click();
+    await expect(summary.getByRole('article').filter({ hasText: 'Ya pagué' })).toContainText(/3[.]?500/);
+    await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' })).toContainText('$0');
+    await secondPage.getByRole('button', { name: 'Editar mis pagos de Internet compartido' }).click();
+    await secondPage.getByRole('dialog').getByRole('button', { name: /Editar pago/ }).click();
+    await secondPage.getByLabel('Importe de este pago').fill('2500');
+    await secondPage.getByRole('button', { name: 'Guardar cambios' }).click();
+    await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' })).toContainText(/1[.]?000/);
+    await secondPage.getByRole('button', { name: 'Editar mis pagos de Internet compartido' }).click();
+    await secondPage.getByRole('dialog').getByRole('button', { name: /Editar pago/ }).click();
+    await secondPage.getByLabel('Importe de este pago').fill('3500');
+    await secondPage.getByRole('button', { name: 'Guardar cambios' }).click();
     await expect(recipientPart.getByText('Pagado', { exact: true })).toBeVisible();
     await expect(senderPart.getByText('Pendiente', { exact: true })).toBeVisible();
     await page.reload();
     const other = page.getByRole('group', { name: 'Otra parte' });
     await expect(other.getByText('Pagado', { exact: true })).toBeVisible();
     await expect(page.getByRole('group', { name: 'Mi parte' }).getByText('Pendiente', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Cambiar estado de la otra parte de Internet compartido' }).click();
-    await page.getByLabel('Estado del pago').selectOption('pending');
-    await page.getByRole('button', { name: 'Guardar estado' }).click();
-    await expect(other.getByText('Pendiente', { exact: true })).toBeVisible();
+    const recipientNav = secondPage.getByRole('navigation', { name: 'Principal' });
+    await recipientNav.getByRole('link', { name: 'Movimientos', exact: true }).click();
+    await expect(secondPage.getByRole('button', { name: 'Ver pago Internet compartido' })).toContainText(/3[.]?500/);
+    await recipientNav.getByRole('link', { name: 'Planificar', exact: true }).click();
 
     await page.getByRole('button', { name: 'Mes anterior' }).click();
     await expectMonth(page, current);
-    await expect(page.getByText('Internet compartido')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Internet compartido', exact: true })).toHaveCount(0);
     await page.getByLabel('Año de planificación').selectOption('2000');
     await expect(page.getByLabel('Año de planificación')).toHaveValue('2000');
-    await page.getByLabel('Meses con gastos planificados').selectOption(future);
+    await expect(page.getByLabel('Meses con gastos planificados')).toHaveCount(0);
+    await page.getByLabel('Año de planificación').selectOption(future.slice(0, 4));
+    await page.getByLabel('Mes de planificación').selectOption(future.slice(5));
     await expectMonth(page, future);
     await page.getByRole('button', { name: 'Editar Internet compartido' }).click();
     await expect(page.getByLabel('Descripción')).toHaveValue('Plan de fibra y equipo');
@@ -132,7 +177,7 @@ test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, 
     await page.getByRole('button', { name: 'Quitar acceso' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await secondPage.reload();
-    await expect(shared.getByText('No hay gastos compartidos con vos en este mes y moneda.')).toBeVisible();
+    await expect(shared.getByText('Todavía no tenés gastos compartidos ni invitaciones.')).toBeVisible();
   } finally {
     await secondContext.close();
   }

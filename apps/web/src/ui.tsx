@@ -1,8 +1,8 @@
-import { createContext, useContext, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useContext, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@mui/material';
 import { Brand, Icon } from './icons';
 import { api, message, money, shortDate } from './client';
-import type { Category, Movement, ThemeMode } from './types';
+import type { Account, Category, Movement, ThemeMode } from './types';
 
 export function Notice({ error, retry }: { error?: unknown; retry?: () => void }) {
   return error
@@ -75,17 +75,29 @@ export function Empty({ title, details, action }: { title: string; details: stri
   </div>;
 }
 
-export function MovementList({ items, categories, onEdit }: {
-  items: Movement[]; categories: Category[]; onEdit: (movement: Movement) => void;
+export function MovementList({ items, categories, accounts, onEdit }: {
+  items: Movement[]; categories: Category[]; accounts: Account[]; onEdit: (movement: Movement) => void;
 }) {
+  const listId = useId();
+  const accountsById = new Map(accounts.map(account => [account.id, account]));
   return <ul className="movement-list">
     {items.map(item => {
       const income = item.kind === 'INCOME';
       const selected = categories.find(entry => entry.id === item.categoryId);
       const category = selected?.name ?? (income ? 'Ingreso' : 'Gasto');
-      return <li key={item.id}><button onClick={() => onEdit(item)} aria-label={(item.plannedPaymentId ? 'Ver pago ' : 'Editar ') + (item.description || category)}>
+      const account = accountsById.get(item.accountId);
+      const accountLabel = listId + '-account-' + item.id;
+      return <li key={item.id}><button onClick={() => onEdit(item)}
+        aria-label={(item.plannedPaymentId ? 'Ver pago ' : 'Editar ') + (item.description || category)}
+        aria-describedby={account ? accountLabel : undefined}>
         <span className={'tile ' + (income ? 'lime' : 'lavender')}><Icon name={selected?.icon ?? (income ? 'down' : 'up')} size={18} /></span>
-        <span className="movement-label"><strong>{item.description || category}</strong><small>{category} · {shortDate(item.date)}</small></span>
+        <span className="movement-label">
+          <strong>{item.description || category}</strong>
+          <small>{category} · {shortDate(item.date)}</small>
+          {account && <small className="movement-account" id={accountLabel}>
+            <Icon name={account.icon} size={14} /><span>{income ? 'Ingresó en ' : 'Desde '}{account.name}</span>
+          </small>}
+        </span>
         <strong className={'movement-amount ' + (income ? 'income-text' : '')}>{income ? '+' : '−'}{money(item.amountMinor, item.currency)}</strong>
         <span className="row-arrow"><Icon name="chevron" size={17} /></span>
       </button></li>;
