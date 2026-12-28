@@ -14,16 +14,17 @@ const defaults = [
 ];
 
 const publicUser = ({ id, name, email, theme, currency, timeZone }) => ({ id, name, email, theme, currency, timeZone });
-const authLimit = limit => rateLimit({
+const authLimit = (limit, rateLimitValidation) => rateLimit({
   limit, windowMs: 15 * 60 * 1000, standardHeaders: 'draft-8', legacyHeaders: false,
+  validate: rateLimitValidation,
   message: { code: 'RATE_LIMITED', message: 'Esperá unos minutos antes de volver a intentar.' }
 });
-const signInLimit = authLimit(25);
-const passwordLimit = authLimit(8);
 
-export function authRoutes(sessions) {
+export function authRoutes(sessions, rateLimitValidation) {
   const router = Router();
-  router.post('/register', authLimit(10), async (req, res) => {
+  const signInLimit = authLimit(25, rateLimitValidation);
+  const passwordLimit = authLimit(8, rateLimitValidation);
+  router.post('/register', authLimit(10, rateLimitValidation), async (req, res) => {
     const { name, email, password } = validate(register, req.body);
     const passwordHash = await hashPassword(password);
     const setCookie = await mongoose.connection.transaction(async session => {

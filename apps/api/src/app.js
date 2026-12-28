@@ -19,6 +19,8 @@ export function createApp(config) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.trustProxy);
+  // Express resolves the client IP using X-Forwarded-For in trusted proxy mode.
+  const rateLimitValidation = { forwardedHeader: !config.trustProxy };
   app.use(helmet({
     strictTransportSecurity: config.production ? undefined : false,
     contentSecurityPolicy: { directives: {
@@ -45,10 +47,11 @@ export function createApp(config) {
     next();
   }, rateLimit({
     limit: config.testing ? 2_000 : 240, windowMs: 60_000, standardHeaders: 'draft-8', legacyHeaders: false,
+    validate: rateLimitValidation,
     message: { code: 'RATE_LIMITED', message: 'Hay demasiadas solicitudes. Volvé a intentar en un minuto.' },
   }), express.json({ limit: '16kb', strict: true, inflate: false }));
   const sessionHandlers = sessions(config);
-  app.use('/api/auth', authRoutes(sessionHandlers));
+  app.use('/api/auth', authRoutes(sessionHandlers, rateLimitValidation));
   app.use('/api/cards', cardRoutes(sessionHandlers));
   app.use('/api/planning', planningRoutes(sessionHandlers));
   app.use('/api', ledgerRoutes(sessionHandlers));
