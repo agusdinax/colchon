@@ -77,7 +77,7 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
   const received = sharedMonth?.data?.accepted.filter(item => item.currency === currency && item.ownerStatus !== 'CANCELLED') ?? [];
   const amounts = [
     ...recorded,
-    ...received.map(item => ({ ...item, shared: true, paidMinor: item.otherPaidMinor ?? 0 })),
+    ...received.map(item => ({ ...item, paidMinor: item.otherPaidMinor ?? 0 })),
   ];
   const sum = (amount: (item: typeof amounts[number]) => number) =>
     amounts.reduce((total, item) => total + BigInt(amount(item)), 0n).toString();
@@ -117,9 +117,19 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
     {!items ? <Notice error={resource?.error} retry={refresh} /> : <>
       {sharedMonth?.data ? <section className="planning-summary" aria-label="Resumen de planificación">
         <article className="panel stat"><span className="tile lavender"><Icon name="calendar" /></span><span>Total del mes</span><strong>{money(sum(item => item.totalMinor), currency)}</strong></article>
-        <article className="panel stat"><span className="tile lavender"><Icon name="wallet" /></span><span>Pagos compartidos</span><strong>{money(sum(item => item.shared ? item.totalMinor : 0), currency)}</strong></article>
-        <article className="panel stat"><span className="tile lavender"><Icon name="bell" /></span><span>Me falta pagar</span><strong>{money(sum(item => item.shareMinor - item.paidMinor), currency)}</strong></article>
-        <article className="panel stat"><span className="tile lime"><Icon name="wallet" /></span><span>Ya pagué</span><strong>{money(sum(item => item.paidMinor), currency)}</strong></article>
+        <article className="panel stat">
+          <span className="tile lavender"><Icon name="wallet" /></span><span>Mi total</span>
+          <strong>{money(sum(item => item.shareMinor), currency)}</strong>
+        </article>
+        <article className="panel stat">
+          <span className="tile lavender"><Icon name="share" /></span><span>Parte de los demás</span>
+          <strong>{money(sum(item => item.totalMinor - item.shareMinor), currency)}</strong>
+        </article>
+        <article className="panel stat">
+          <span className="tile lime"><Icon name="bell" /></span><span>Me falta pagar</span>
+          <strong>{money(sum(item => Math.max(0, item.shareMinor - item.paidMinor)), currency)}</strong>
+          <small>Ya pagué {money(sum(item => item.paidMinor), currency)}</small>
+        </article>
       </section> : <Notice error={sharedMonth?.error} retry={() => setSharedRevision(value => value + 1)} />}
       <section className="panel tile-panel planning-list">
         <header className="planning-list-head">

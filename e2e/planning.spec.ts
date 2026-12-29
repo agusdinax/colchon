@@ -70,8 +70,9 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await page.getByRole('button', { name: 'Guardar gasto planificado' }).click();
   const summary = page.getByRole('region', { name: 'Resumen de planificación' });
   await expect(summary.getByRole('article').filter({ hasText: 'Total del mes' })).toContainText('$900.000');
-  await expect(summary.getByRole('article').filter({ hasText: 'Pagos compartidos' })).toContainText('$850.000');
-  await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' })).toContainText('$50.000');
+  await expect(summary.getByRole('article').filter({ hasText: 'Mi total' })).toContainText('$475.000');
+  await expect(summary.getByRole('article').filter({ hasText: 'Parte de los demás' })).toContainText('$425.000');
+  await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' }).locator('strong')).toContainText('$50.000');
 });
 
 test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, browser }) => {
@@ -135,17 +136,18 @@ test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, 
     await secondPage.getByRole('button', { name: 'Mes siguiente' }).click();
     const summary = secondPage.getByRole('region', { name: 'Resumen de planificación' });
     await expect(summary.getByRole('article').filter({ hasText: 'Total del mes' })).toContainText('$10.000');
-    await expect(summary.getByRole('article').filter({ hasText: 'Pagos compartidos' })).toContainText('$10.000');
+    await expect(summary.getByRole('article').filter({ hasText: 'Mi total' })).toContainText('$3.500');
+    await expect(summary.getByRole('article').filter({ hasText: 'Parte de los demás' })).toContainText('$6.500');
     await secondPage.getByRole('button', { name: 'Registrar mi pago de Internet compartido' }).click();
     await secondPage.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Hogar' });
     await secondPage.getByRole('button', { name: 'Confirmar pago' }).click();
     await expect(summary.getByRole('article').filter({ hasText: 'Ya pagué' })).toContainText(/3[.]?500/);
-    await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' })).toContainText('$0');
+    await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' }).locator('strong')).toContainText('$0');
     await secondPage.getByRole('button', { name: 'Editar mis pagos de Internet compartido' }).click();
     await secondPage.getByRole('dialog').getByRole('button', { name: /Editar pago/ }).click();
     await secondPage.getByLabel('Importe de este pago').fill('2500');
     await secondPage.getByRole('button', { name: 'Guardar cambios' }).click();
-    await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' })).toContainText(/1[.]?000/);
+    await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' }).locator('strong')).toContainText(/1[.]?000/);
     await secondPage.getByRole('button', { name: 'Editar mis pagos de Internet compartido' }).click();
     await secondPage.getByRole('dialog').getByRole('button', { name: /Editar pago/ }).click();
     await secondPage.getByLabel('Importe de este pago').fill('3500');
