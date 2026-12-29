@@ -73,8 +73,8 @@ function MovementResults({ query, categories, accounts, edit, add }: { query: st
   </>;
 }
 
-export function AccountsPage({ revision, refresh, add, changeIcon }: {
-  revision: number; refresh: () => void; add: () => void; changeIcon: (account: Account) => void;
+export function AccountsPage({ revision, refresh, add, editAccount }: {
+  revision: number; refresh: () => void; add: () => void; editAccount: (account: Account) => void;
 }) {
   const resource = useResource<AccountBalance[]>('/accounts/balances', revision);
   return <>
@@ -89,8 +89,8 @@ export function AccountsPage({ revision, refresh, add, changeIcon }: {
       {resource.data.map(item => <article className="panel collection-card account-card" key={item.id}>
         <div className="category-card-head">
           <span className="tile lime"><Icon name={item.icon} /></span>
-          <button className="icon-button" aria-label={'Cambiar icono de ' + item.name}
-            title="Cambiar icono" onClick={() => changeIcon(item)}><Icon name="edit" size={18} /></button>
+          <button className="button neutral" aria-label={'Editar cuenta ' + item.name}
+            onClick={() => editAccount(item)}><Icon name="edit" size={18} /> Editar</button>
         </div>
         <h2>{item.name}</h2><p>{accountKinds[item.kind]} · {item.currency}</p>
         <div className="account-card-balance"><small>Saldo actual</small><strong>{money(item.balance, item.currency)}</strong></div>

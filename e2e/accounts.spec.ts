@@ -20,7 +20,7 @@ test('actualiza el saldo de la cuenta y permite cambiar su icono', async ({ page
   await page.getByRole('button', { name: 'Guardar movimiento' }).click();
   await expect(balance).toContainText('$25.000');
 
-  await page.getByRole('button', { name: 'Cambiar icono de Efectivo' }).click();
+  await page.getByRole('button', { name: 'Editar cuenta Efectivo' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('Ahorros', { exact: true }).click();
   await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
@@ -57,4 +57,19 @@ test('actualiza el saldo de la cuenta y permite cambiar su icono', async ({ page
   await page.setViewportSize({ width: 390, height: 844 });
   await navigation.getByRole('link', { name: 'Inicio' }).click();
   await expect(page.getByRole('button', { name: 'Editar Compra desde banco' }).getByText('Desde Banco de prueba')).toBeVisible();
+
+  await navigation.getByRole('link', { name: 'Cuentas' }).click();
+  await page.getByRole('button', { name: 'Editar cuenta Banco de prueba' }).click();
+  await dialog.getByLabel('Nombre', { exact: true }).fill('Banco nuevo');
+  await dialog.getByLabel('Saldo inicial').fill('10000');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  await expect(page.getByRole('article').filter({ hasText: 'Banco nuevo' })).toContainText('$7.250');
+  await page.getByRole('button', { name: 'Editar cuenta Banco nuevo' }).click();
+  await dialog.getByRole('button', { name: 'Eliminar cuenta' }).click();
+  await dialog.getByRole('button', { name: 'Sí, eliminar cuenta' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Hay movimientos');
+  await dialog.getByRole('combobox').selectOption({ label: 'Efectivo · ARS' });
+  await dialog.getByRole('button', { name: 'Trasladar movimientos y eliminar' }).click();
+  await expect(balance).toContainText('$9.750');
+  await expect(page.getByRole('heading', { name: 'Banco nuevo' })).toHaveCount(0);
 });

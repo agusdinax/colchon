@@ -36,16 +36,42 @@ export function ledgerRoutes(sessions) {
   });
   router.patch('/accounts/:id', async (req, res) => {
     const id = validate(ID, req.params.id);
-    const input = validate(accountIcon, req.body);
+    const input = validate(z.union([accountIcon, account]), req.body);
     const updated = await mongoose.connection.transaction(async session => {
-      const record = await FinancialAccount.findOneAndUpdate(
-        { _id: id, spaceId: req.space.id }, input, { session, returnDocument: 'after' }
-      );
+      const record = await FinancialAccount.findOne({ _id: id, spaceId: req.space.id }).session(session);
       if (!record) throw new ApiError(404, 'NOT_FOUND', 'La cuenta no está disponible.');
-      await audit(session, req.user.id, req.space.id, 'accounts:update_icon', record.id);
+      if (input.currency && input.currency !== record.currency && await Transaction.exists({
+        spaceId: req.space.id, accountId: id, deletedAt: null,
+      }).session(session)) {
+        throw new ApiError(409, 'ACCOUNT_IN_USE', 'No podés cambiar la moneda de una cuenta con movimientos.');
+      }
+      await audit(session, req.user.id, req.space.id, 'accounts:update', record.id);
+      record.set(input);
+      await record.save({ session });
       return accountView(record);
     });
     res.json(updated);
+  });
+  router.delete('/accounts/:id', async (req, res) => {
+    const id = validate(ID, req.params.id);
+    const { moveTo } = validate(z.strictObject({ moveTo: ID.optional() }), req.query);
+    const spaceId = req.space._id;
+    await mongoose.connection.transaction(async session => {
+      const record = await FinancialAccount.findOneAndDelete({ _id: id, spaceId }, { session });
+      if (!record) throw new ApiError(404, 'NOT_FOUND', 'La cuenta no está disponible.');
+      const scope = { spaceId, accountId: id, deletedAt: null };
+      if (moveTo) {
+        const destination = await FinancialAccount.findOneAndUpdate(
+          { _id: moveTo, spaceId, currency: record.currency }, { $inc: { movementRevision: 1 } }, { session }
+        );
+        if (!destination) throw new ApiError(409, 'INVALID_DESTINATION', 'Elegí otra cuenta de la misma moneda.');
+        await Transaction.updateMany(scope, { $set: { accountId: destination._id } }, { session });
+      } else if (await Transaction.exists(scope).session(session)) {
+        throw new ApiError(409, 'ACCOUNT_IN_USE', 'Hay movimientos en esta cuenta. Elegí otra cuenta de la misma moneda o creá una antes de eliminarla.');
+      }
+      await audit(session, req.user.id, spaceId, 'accounts:delete', record.id);
+    });
+    res.sendStatus(204);
   });
   router.get('/categories', async (req, res) => {
     const items = await Category.find({ spaceId: req.space.id }).sort({ name: 1 }).limit(500);

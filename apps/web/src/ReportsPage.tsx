@@ -1,10 +1,11 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { money, monthLabel, shortDate, useResource } from './client';
 import { CurrencyOptions } from './forms';
 import { Icon } from './icons';
 import { MonthPicker } from './MonthPicker';
 import { Notice } from './ui';
-import type { Category, Currency, Dashboard, PlannedPayment, SharedPlanning } from './types';
+import type { Category, Currency, Cursor, Dashboard, Kind, MovementPage, PlannedPayment, SharedPlanning } from './types';
 
 function percent(value: bigint, total: bigint) {
   return total > 0n ? Number((value * 1000n + total / 2n) / total) / 10 : 0;
@@ -56,20 +57,23 @@ export function Report({ data, plans, shared, categories, month, currency }: {
       <article className="panel stat"><span className="tile lime"><Icon name="report" /></span><span>Ingresos menos gastos</span><strong>{format(BigInt(data.income) - expense)}</strong></article>
     </section>
     <div className="report-grid">
-      <section className="panel report-block">
-        <h2>Gastos por categoría</h2>
-        <small>Según la fecha de cada movimiento.</small>
-        {data.expensesByCategory.length === 0 && <p>Sin gastos registrados en este mes.</p>}
-        {data.expensesByCategory.map(row => {
-          const share = percent(BigInt(row.amount), expense);
-          return <div key={row.categoryId}>
-            <div className="report-line"><b>{categoryNames.get(row.categoryId) ?? 'Sin categoría'}</b><strong>{format(row.amount)}</strong></div>
-            <div className="report-track"><div style={{ width: share + '%' }} /></div>
-            <div className="report-line"><small>{row.count} {row.count === 1 ? 'gasto' : 'gastos'}</small><small>{share.toLocaleString('es-AR')} %</small></div>
-          </div>;
-        })}
-      </section>
-      <section className="panel report-block">
+      {(['INCOME', 'EXPENSE'] as const).map(kind => {
+        const income = kind === 'INCOME';
+        const rows = income ? data.incomeByCategory : data.expensesByCategory;
+        const label = income ? 'ingreso' : 'gasto';
+        return <section className="panel report-block" key={kind}>
+          <h2>{income ? 'Ingresos' : 'Gastos'} por categoría</h2>
+          {rows.length ? <small>Abrí una categoría para ver sus movimientos.</small> : <p>Sin {label}s registrados en este mes.</p>}
+          {rows.map(row => {
+            const share = percent(BigInt(row.amount), income ? BigInt(data.income) : expense);
+            const name = categoryNames.get(row.categoryId) ?? 'Sin categoría';
+            return <CategoryDetail key={row.categoryId} name={name} accounts={data.accounts}
+              query={new URLSearchParams({ month, currency, kind, categoryId: row.categoryId }).toString()}
+              kind={kind} amount={format(row.amount)} share={share} count={row.count} />;
+          })}
+        </section>;
+      })}
+      <section className="panel report-block report-payments">
         <h2>Gastos y billetera</h2>
         <small>El saldo actual ya incluye los gastos registrados de todos los meses.</small>
         {([['Gastado en el mes', expense], ['Saldo actual', balance]] as const).map(([label, value]) =>
@@ -101,5 +105,46 @@ export function Report({ data, plans, shared, categories, month, currency }: {
         </>}
       </section>
     </div>
+  </>;
+}
+
+function CategoryDetail({ name, accounts, query, kind, amount, share, count }: {
+  name: string; accounts: Dashboard['accounts']; query: string; kind: Kind; amount: string; share: number; count: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = kind === 'INCOME' ? 'ingreso' : 'gasto';
+  return <details className="report-category" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>
+      <strong>{amount}</strong><b>{name}</b>
+      <div className="report-track"><div className={kind === 'INCOME' ? 'available' : ''} style={{ width: share + '%' }} /></div>
+      <div className="report-line"><small>{count} {label}{count === 1 ? '' : 's'}</small><small>{share.toLocaleString('es-AR')} %</small></div>
+    </summary>
+    {open && <CategoryMovements query={query} accounts={accounts} name={name} />}
+  </details>;
+}
+
+function CategoryMovements({ query, accounts, name }: { query: string; accounts: Dashboard['accounts']; name: string }) {
+  const [pages, setPages] = useState<Cursor[]>([]);
+  const [retry, setRetry] = useState(0);
+  const cursor = pages.at(-1);
+  const params = new URLSearchParams(query);
+  if (cursor) {
+    params.set('beforeId', cursor.id);
+    params.set('beforeDate', cursor.date);
+  }
+  const result = useResource<MovementPage>('/transactions?' + params, retry);
+  if (!result?.data) return <Notice error={result?.error} retry={() => setRetry(value => value + 1)} />;
+  const { items, next } = result.data;
+  return <>
+    {items.map(item => <div className="report-line report-payment" key={item.id}>
+      <div><b>{item.description || name}</b>
+        <small>{shortDate(item.date)} · {accounts.find(account => account.id === item.accountId)?.name ?? 'Cuenta no disponible'}</small>
+      </div>
+      <strong>{money(item.amountMinor, item.currency)}</strong>
+    </div>)}
+    {(cursor || next) && <div className="report-line">
+      {cursor && <button className="button neutral" onClick={() => setPages(pages.slice(0, -1))}>Anterior</button>}
+      {next && <button className="button neutral" onClick={() => setPages([...pages, next])}>Siguiente</button>}
+    </div>}
   </>;
 }

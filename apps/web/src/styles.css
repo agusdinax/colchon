@@ -389,3 +389,7 @@ textarea { resize: vertical; }
 @media (max-width: 760px) {
   .report-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
+.report-category summary { cursor: pointer; }
+.report-category summary strong { float: right; margin-left: 10px; }
+.report-category .report-track { clear: both; }
+.report-category > .report-line { margin-top: 12px; }

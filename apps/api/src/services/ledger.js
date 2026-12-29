@@ -14,7 +14,10 @@ export const movementView = ({ id, date, accountId, categoryId, description, cur
 const unavailable = () => new ApiError(404, 'NOT_FOUND', 'El recurso no está disponible.');
 
 export async function validateReferences(spaceId, input, session) {
-  const account = await FinancialAccount.findOne({ _id: input.accountId, spaceId }).session(session);
+  // Serialize movement writes with account deletion and currency changes.
+  const account = await FinancialAccount.findOneAndUpdate(
+    { _id: input.accountId, spaceId }, { $inc: { movementRevision: 1 } }, { session }
+  );
   if (!account) throw unavailable();
   const category = await Category.findOne({ _id: input.categoryId, spaceId, kind: input.kind }).session(session);
   if (!category) throw unavailable();
@@ -106,12 +109,14 @@ export async function dashboard(spaceId, currency, month) {
     const result = await summarizeAccounts(accounts, scoped, session, month);
     const recent = await Transaction.find({ ...scoped, date: { $regex: '^' + month + '-' } })
       .sort({ date: -1, _id: -1 }).limit(5).session(session);
-    const expensesByCategory = await Transaction.aggregate([
-      { $match: { ...scoped, kind: 'EXPENSE', date: { $regex: '^' + month + '-' } } },
-      { $group: { _id: '$categoryId', amount: { $sum: { $toDecimal: '$amountMinor' } }, count: { $sum: 1 } } },
+    const groups = await Transaction.aggregate([
+      { $match: { ...scoped, date: { $regex: '^' + month + '-' } } },
+      { $group: { _id: { kind: '$kind', categoryId: '$categoryId' }, amount: { $sum: { $toDecimal: '$amountMinor' } }, count: { $sum: 1 } } },
       { $sort: { amount: -1, _id: 1 } },
-      { $project: { _id: 0, categoryId: { $toString: '$_id' }, amount: { $toString: '$amount' }, count: 1 } },
+      { $project: { _id: 0, categoryId: { $toString: '$_id.categoryId' }, kind: '$_id.kind', amount: { $toString: '$amount' }, count: 1 } },
     ]).session(session);
-    return { ...result, expensesByCategory, recent: recent.map(movementView) };
+    const byKind = kind => groups.filter(row => row.kind === kind)
+      .map(({ categoryId, amount, count }) => ({ categoryId, amount, count }));
+    return { ...result, expensesByCategory: byKind('EXPENSE'), incomeByCategory: byKind('INCOME'), recent: recent.map(movementView) };
   }, { readConcern: { level: 'snapshot' } });
 }

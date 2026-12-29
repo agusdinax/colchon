@@ -76,6 +76,7 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal(summary.balance, '1250000');
   assert.equal(summary.income, '2500000');
   assert.equal(summary.expense, '1250000');
+  assert.deepEqual(summary.incomeByCategory, [{ categoryId: income.id, amount: '2500000', count: 1 }]);
   assert.deepEqual(summary.expensesByCategory, [{ categoryId: draft.categoryId, amount: '1250000', count: 1 }]);
   const balances = async cookie => (await request('/accounts/balances', 'GET', undefined, cookie)).json();
   assert.equal((await balances(first)).find(item => item.id === account.id).balance, '1250000');
@@ -100,6 +101,7 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const afterDelete = await (await request('/dashboard?month=2026-12&currency=ARS', 'GET', undefined, first)).json();
   assert.equal(afterDelete.balance, '2500000');
   assert.equal(afterDelete.recent.length, 1);
+  assert.deepEqual(afterDelete.incomeByCategory, summary.incomeByCategory);
   assert.deepEqual(afterDelete.expensesByCategory, []);
   assert.equal((await balances(first)).find(item => item.id === account.id).balance, '2500000');
 
@@ -318,6 +320,25 @@ test('personal ledger performs real writes, isolates private data and revokes se
 
 
 
+
+  const destination = { name: 'Banco', kind: 'BANK', openingMinor: 400, currency: 'ARS', icon: 'bank' };
+  const bank = await (await request('/accounts', 'POST', destination, first)).json();
+  const bankPath = '/accounts/' + bank.id;
+  const edited = await request(bankPath, 'PATCH', { ...destination, name: 'Banco nuevo', openingMinor: 700 }, first);
+  assert.equal((await edited.json()).name, 'Banco nuevo');
+  assert.equal((await request(bankPath, 'DELETE', undefined, second)).status, 404);
+  assert.equal((await request(accountUpdate, 'PATCH', { ...destination, currency: 'USD' }, first)).status, 409);
+  assert.equal((await request(accountUpdate, 'DELETE', undefined, first)).status, 409);
+  for (const target of [account.id, usd.id, recipientAccount.id]) {
+    assert.equal((await request(accountUpdate + '?moveTo=' + target, 'DELETE', undefined, first)).status, 409);
+  }
+  const beforeMove = (await balances(first)).find(item => item.id === account.id);
+  assert.equal((await request(accountUpdate + '?moveTo=' + bank.id, 'DELETE', undefined, first)).status, 204);
+  const afterMove = await balances(first);
+  assert.ok(!afterMove.some(item => item.id === account.id));
+  assert.equal(afterMove.find(item => item.id === bank.id).balance, (BigInt(beforeMove.balance) + 700n).toString());
+  const empty = await (await request('/accounts', 'POST', destination, first)).json();
+  assert.equal((await request('/accounts/' + empty.id, 'DELETE', undefined, first)).status, 204);
 
   const login = await request('/auth/login', 'POST', { email: firstUser.email, password }, first);
   assert.equal(login.status, 200);

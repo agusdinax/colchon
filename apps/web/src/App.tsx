@@ -109,7 +109,7 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
           <Route path="/movimientos" element={<MovementsPage categories={categories.data} accounts={accounts.data} edit={edit} add={() => add('EXPENSE')} revision={revision} currentMonth={localDate(user.timeZone).slice(0, 7)} />} />
           <Route path="/tarjetas" element={<CardsPage user={user} revision={revision} refresh={refresh} />} />
           <Route path="/cuentas" element={<AccountsPage revision={revision} refresh={refresh}
-            add={() => setModal('accounts')} changeIcon={original => setModal({ type: 'accounts', original })} />} />
+            add={() => setModal('accounts')} editAccount={original => setModal({ type: 'accounts', original })} />} />
           <Route path="/categorias" element={<CategoriesPage categories={categories.data}
             add={() => setModal('categories')} changeIcon={original => setModal({ type: 'categories', original })} />} />
           <Route path="/perfil" element={<><SettingsPage user={user} update={value => { updateProfile(value); setCurrency(value.user.currency); }} />
@@ -121,7 +121,7 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
     {modal && accounts?.data && categories?.data && <ThemeContext.Provider value={user.theme}>
       {typeof modal === 'string' ? <SetupForm type={modal} user={user} done={finish} close={() => setModal(undefined)} />
         : 'type' in modal
-          ? <SetupForm type={modal.type} user={user} original={modal.original} done={finish} close={() => setModal(undefined)} />
+          ? <SetupForm type={modal.type} user={user} destinations={accounts?.data} original={modal.original} done={finish} close={() => setModal(undefined)} />
           : <MovementForm key={modal.key} initial={modal.kind} original={modal.original} accounts={accounts.data} categories={categories.data}
           user={user} close={() => setModal(undefined)} done={finish} duplicate={movement => setModal({ kind: movement.kind, original: { ...movement, id: '' }, key: requestId() })} />}
     </ThemeContext.Provider>}

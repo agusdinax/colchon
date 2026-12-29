@@ -39,6 +39,7 @@ export interface Dashboard {
   income: string;
   expense: string;
   accounts: AccountBalance[];
+  incomeByCategory: Dashboard['expensesByCategory'];
   expensesByCategory: { categoryId: string; amount: string; count: number }[];
   recent: Movement[];
 }

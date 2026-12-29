@@ -31,7 +31,7 @@ export const FinancialSpace = model('FinancialSpace', {
 });
 
 export const FinancialAccount = model('FinancialAccount', {
-  spaceId: ref, name: String, currency: String, openingMinor: Number, kind: String,
+  spaceId: ref, name: String, currency: String, openingMinor: Number, movementRevision: Number, kind: String,
   icon: { type: String, enum: ACCOUNT_ICONS }
 }, [[{ spaceId: 1, createdAt: 1 }]]);
 
