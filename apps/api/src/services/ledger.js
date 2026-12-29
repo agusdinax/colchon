@@ -106,6 +106,12 @@ export async function dashboard(spaceId, currency, month) {
     const result = await summarizeAccounts(accounts, scoped, session, month);
     const recent = await Transaction.find({ ...scoped, date: { $regex: '^' + month + '-' } })
       .sort({ date: -1, _id: -1 }).limit(5).session(session);
-    return { ...result, recent: recent.map(movementView) };
+    const expensesByCategory = await Transaction.aggregate([
+      { $match: { ...scoped, kind: 'EXPENSE', date: { $regex: '^' + month + '-' } } },
+      { $group: { _id: '$categoryId', amount: { $sum: { $toDecimal: '$amountMinor' } }, count: { $sum: 1 } } },
+      { $sort: { amount: -1, _id: 1 } },
+      { $project: { _id: 0, categoryId: { $toString: '$_id' }, amount: { $toString: '$amount' }, count: 1 } },
+    ]).session(session);
+    return { ...result, expensesByCategory, recent: recent.map(movementView) };
   }, { readConcern: { level: 'snapshot' } });
 }

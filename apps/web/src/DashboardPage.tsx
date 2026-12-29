@@ -18,6 +18,7 @@ export function DashboardPage({ user, currency, setCurrency, month, setMonth, ca
     <header className="page-heading">
       <div><h1>Hola, {user.name.split(' ')[0]}</h1><p>Así viene tu plata en {monthLabel(month)}.</p></div>
       <div className="filters">
+        <Link className="button neutral" to="/reportes"><Icon name="report" size={18} /> Ver reporte</Link>
         <MonthPicker month={month} choose={setMonth} monthLabel="Mes del panel" yearLabel="Año del panel" />
         {month !== current && <button type="button" className="button neutral" onClick={() => setMonth(current)}>Este mes</button>}
         <label className="compact-control"><select aria-label="Moneda del panel" value={currency} onChange={event => setCurrency(event.target.value as Currency)}><CurrencyOptions /></select></label>

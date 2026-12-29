@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'reac
 import { api, requestId, localDate, message, RequestError, useResource } from './client';
 import { CardsPage } from './CardsPage';
 import { PlanningPage } from './PlanningPage';
+import { ReportsPage } from './ReportsPage';
 import { DashboardPage } from './DashboardPage';
 import { MovementForm, SetupForm } from './forms';
 import { Brand, Icon, type IconName } from './icons';
@@ -13,6 +14,7 @@ import type { Account, Category, Currency, Kind, Movement, Profile } from './typ
 const navigation: { path: string; label: string; icon: IconName; desktopOnly?: boolean }[] = [
   { path: '/', label: 'Inicio', icon: 'home' },
   { path: '/planificar', label: 'Planificar', icon: 'calendar' },
+  { path: '/reportes', label: 'Reportes', icon: 'report', desktopOnly: true },
   { path: '/movimientos', label: 'Movimientos', icon: 'movements' },
   { path: '/cuentas', label: 'Cuentas', icon: 'wallet' },
   { path: '/tarjetas', label: 'Tarjetas', icon: 'card', desktopOnly: true },
@@ -101,6 +103,8 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
         {accounts?.data && categories?.data ? <Routes>
           <Route index element={<DashboardPage user={user} month={month} setMonth={setMonth} currency={currency} setCurrency={setCurrency}
             categories={categories.data} revision={revision} refresh={refresh} add={add} edit={edit} />} />
+          <Route path="/reportes" element={<ReportsPage month={month} setMonth={setMonth} currency={currency} setCurrency={setCurrency}
+            categories={categories.data} revision={revision} refresh={refresh} />} />
           <Route path="/planificar" element={<PlanningPage user={user} accounts={accounts.data} categories={categories.data} revision={revision} refresh={refresh} />} />
           <Route path="/movimientos" element={<MovementsPage categories={categories.data} accounts={accounts.data} edit={edit} add={() => add('EXPENSE')} revision={revision} currentMonth={localDate(user.timeZone).slice(0, 7)} />} />
           <Route path="/tarjetas" element={<CardsPage user={user} revision={revision} refresh={refresh} />} />

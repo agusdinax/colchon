@@ -1,4 +1,5 @@
 const paths = {
+  report: 'M3 3v18h18M8 16v-5m5 5V5m5 11V8',
   cash: 'M3 6h18v12H3zm0 4a4 4 0 0 0 4-4m10 0a4 4 0 0 0 4 4M3 14a4 4 0 0 1 4 4m10 0a4 4 0 0 1 4-4m-9-4a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
   bank: 'm2 8 10-5 10 5H2zm3 3v6m5-6v6m4-6v6m5-6v6M2 21h20M4 18h16',
   card: 'M3 5h18v14H3zm0 5h18m-14 5h3',

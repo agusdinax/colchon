@@ -39,6 +39,7 @@ export interface Dashboard {
   income: string;
   expense: string;
   accounts: AccountBalance[];
+  expensesByCategory: { categoryId: string; amount: string; count: number }[];
   recent: Movement[];
 }
 export interface Cursor { id: string; date: string }

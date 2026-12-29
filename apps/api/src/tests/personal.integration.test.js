@@ -76,6 +76,7 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal(summary.balance, '1250000');
   assert.equal(summary.income, '2500000');
   assert.equal(summary.expense, '1250000');
+  assert.deepEqual(summary.expensesByCategory, [{ categoryId: draft.categoryId, amount: '1250000', count: 1 }]);
   const balances = async cookie => (await request('/accounts/balances', 'GET', undefined, cookie)).json();
   assert.equal((await balances(first)).find(item => item.id === account.id).balance, '1250000');
   assert.equal((await balances(second))[0].balance, '0');
@@ -99,6 +100,7 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const afterDelete = await (await request('/dashboard?month=2026-12&currency=ARS', 'GET', undefined, first)).json();
   assert.equal(afterDelete.balance, '2500000');
   assert.equal(afterDelete.recent.length, 1);
+  assert.deepEqual(afterDelete.expensesByCategory, []);
   assert.equal((await balances(first)).find(item => item.id === account.id).balance, '2500000');
 
   const today = dateInZone('America/Argentina/Buenos_Aires');
