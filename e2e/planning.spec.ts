@@ -73,6 +73,17 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await expect(summary.getByRole('article').filter({ hasText: 'Mi total' })).toContainText('$475.000');
   await expect(summary.getByRole('article').filter({ hasText: 'Parte de los demás' })).toContainText('$425.000');
   await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' }).locator('strong')).toContainText('$50.000');
+
+  await page.getByRole('button', { name: 'Duplicar al mes siguiente Alquiler' }).click();
+  const copy = page.getByRole('dialog');
+  await expect(copy.getByLabel('Importe total')).toHaveValue('850000,00');
+  await expect(copy.getByLabel('Con quién')).toHaveValue('Alex');
+  await copy.getByLabel('Importe total').fill('920000');
+  const due = await copy.getByLabel('Fecha de vencimiento').inputValue();
+  await copy.getByRole('button', { name: 'Guardar gasto planificado' }).click();
+  await expect(page).toHaveURL(new RegExp('mes=' + due.slice(0, 7)));
+  await expect(summary.getByRole('article').filter({ hasText: 'Me falta pagar' }).locator('strong')).toHaveText('$460.000');
+  await expect(page.getByRole('button', { name: 'Registrar pago de Alquiler' })).toBeVisible();
 });
 
 test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, browser }) => {
