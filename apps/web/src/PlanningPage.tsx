@@ -194,7 +194,7 @@ export function PlanForm({ original, date, currency, close, done, startDivided }
   original?: PlannedPayment; startDivided?: boolean; date: string; currency: Currency; close: () => void; done: (payment?: PlannedPayment) => void;
 }) {
   const [chosenCurrency, setCurrency] = useState(original?.currency ?? currency);
-  const [amount, setAmount] = useState(original ? minorInput(original.totalMinor, original.currency) : '');
+  const [amount, setAmount] = useState(original ? minorInput(original.shared && original.splitMode === 'CUSTOM' ? original.shareMinor : original.totalMinor, original.currency) : '');
   const [reminder, setReminder] = useState(original?.reminderDays ?? 3);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -211,7 +211,7 @@ export function PlanForm({ original, date, currency, close, done, startDivided }
     setError('');
     try {
       const data = {
-        name: form.get('name'), description: form.get('description'), totalMinor: minor, currency: chosenCurrency,
+        name: form.get('name'), description: form.get('description'), currency: chosenCurrency,
         ...split.fields(form), dueDate: form.get('dueDate'), reminderDays: reminder,
       };
       const payment = await api<PlannedPayment>('/planning/payments' + (original ? '/' + original.id : ''), {
@@ -244,7 +244,7 @@ export function PlanForm({ original, date, currency, close, done, startDivided }
       <label>Descripción <small>Opcional</small><textarea name="description" rows={2} maxLength={500}
         placeholder="Ej. Incluye expensas" defaultValue={original?.description} /></label>
       <div className="planning-form-row">
-        <label>Importe total<input inputMode="decimal" required maxLength={21} placeholder="0,00" value={amount} onChange={event => setAmount(event.target.value)} /></label>
+        <label>{split.custom ? 'Cuánto pago yo' : 'Importe total'}<input inputMode="decimal" required maxLength={21} placeholder="0,00" value={amount} onChange={event => setAmount(event.target.value)} /></label>
         <label>Moneda<select aria-label="Moneda" disabled={Boolean(original?.cardId)} value={chosenCurrency} onChange={event => setCurrency(event.target.value as Currency)}><CurrencyOptions /></select></label>
       </div>
       <label>Fecha de vencimiento<input type="date" name="dueDate" required min="2000-01-01" max="2099-12-31" defaultValue={original?.dueDate ?? date} /></label>

@@ -2,7 +2,7 @@ import { isIPv4 } from 'node:net';
 
 export function loadConfig(env = process.env) {
   const production = env.NODE_ENV === 'production';
-  const origin = env.APP_ORIGIN || 'http://localhost:5173';
+  const origin = (env.APP_ORIGIN || 'http://localhost:5173').trim().replace(/\/$/, '');
   if (new URL(origin).origin !== origin || (production && !origin.startsWith('https://'))) {
     throw new Error('APP_ORIGIN debe ser un origen válido y usar HTTPS en producción.');
   }

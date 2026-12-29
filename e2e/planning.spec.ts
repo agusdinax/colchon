@@ -106,10 +106,11 @@ test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, 
     await page.getByRole('button', { name: 'Planificar gasto' }).click();
     await page.getByLabel('Qué tenés que pagar').fill('Internet compartido');
     await page.getByLabel('Descripción').fill('Plan de fibra y equipo');
-    await page.getByLabel('Importe total').fill('10000');
+    await page.getByLabel('Importe total').fill('6500');
     await page.getByLabel('Dividir este gasto').check();
     await page.getByLabel('Cómo se divide').selectOption('CUSTOM');
     await page.getByLabel('Cuánto paga la otra persona').fill('3500');
+    await expect(page.getByLabel('Cuánto pago yo')).toHaveValue('6500');
     await page.getByLabel('Correo para invitar').fill(recipient);
     await page.getByRole('button', { name: 'Guardar gasto planificado' }).click();
     await expect(page.getByText('Plan de fibra y equipo')).toBeVisible();
@@ -171,6 +172,7 @@ test('navega entre meses e invita a otra cuenta a ver su mitad', async ({ page, 
     await expectMonth(page, future);
     await page.getByRole('button', { name: 'Editar Internet compartido' }).click();
     await expect(page.getByLabel('Descripción')).toHaveValue('Plan de fibra y equipo');
+    await expect(page.getByLabel('Cuánto pago yo')).toHaveValue('6500,00');
     await expect(page.getByLabel('Cuánto paga la otra persona')).toHaveValue('3500,00');
     await page.getByRole('button', { name: 'Cerrar', exact: true }).click();
     await page.getByRole('button', { name: 'Compartir Internet compartido' }).click();

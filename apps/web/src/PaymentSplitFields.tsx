@@ -1,25 +1,26 @@
 import { useState } from 'react';
-import { parseMinor } from '../../../packages/domain/money.js';
+import { MAX_MINOR, parseMinor } from '../../../packages/domain/money.js';
 import { minorInput, money } from './client';
 import type { Currency, PlannedPayment } from './types';
 
-export const INVALID_SPLIT_MESSAGE = 'La parte de la otra persona debe ser mayor a cero y menor al total.';
+export const INVALID_SPLIT_MESSAGE = 'Revisá que ambas partes sean mayores a cero y que la suma no supere el importe máximo.';
 
-export function usePaymentSplit(totalMinor: number | null, currency: Currency, original?: PlannedPayment, startDivided = false) {
+export function usePaymentSplit(inputMinor: number | null, currency: Currency, original?: PlannedPayment, startDivided = false) {
   const [shared, setShared] = useState(original?.shared || startDivided);
   const [mode, setMode] = useState(original?.splitMode ?? 'EQUAL');
   const [amount, setAmount] = useState(original?.splitMode === 'CUSTOM' && original.otherMinor !== undefined
     ? minorInput(original.otherMinor, original.currency) : '');
   const custom = shared && mode === 'CUSTOM';
-  const other = totalMinor && shared ? (custom ? parseMinor(amount, currency) : Math.floor(totalMinor / 2)) : null;
-  const shares = totalMinor !== null && other !== null && other > 0 && other < totalMinor
-    ? { mine: totalMinor - other, other } : undefined;
+  const other = inputMinor && shared ? (custom ? parseMinor(amount, currency) : Math.floor(inputMinor / 2)) : null;
+  const totalMinor = custom && inputMinor && other ? inputMinor + other : inputMinor;
+  const shares = totalMinor && totalMinor <= MAX_MINOR && other && other > 0 && inputMinor
+    ? { mine: custom ? inputMinor : inputMinor - other, other } : undefined;
   return {
     shared, setShared, mode, setMode, amount, setAmount, custom, shares,
     valid: !shared || Boolean(shares),
     fields(form: FormData) {
       return {
-        shared, payWith: String(form.get('payWith') ?? ''), otherMinor: custom ? shares?.other : undefined,
+        totalMinor, shared, payWith: String(form.get('payWith') ?? ''), otherMinor: custom ? shares?.other : undefined,
         inviteEmail: String(form.get('inviteEmail') ?? '').trim() || undefined,
       };
     },
@@ -38,7 +39,7 @@ export function PaymentSplitFields({ split, currency, payWith, invitation }: {
       {split.custom && <label>Cuánto paga la otra persona<input inputMode="decimal" required maxLength={21} placeholder="0,00"
         value={split.amount} onChange={event => split.setAmount(event.target.value)} /></label>}
       <label>Con quién <small>Opcional</small><input name="payWith" maxLength={80} defaultValue={payWith} /></label>
-      {split.shares && <p className="notice">Mi parte <strong>{money(split.shares.mine, currency)}</strong> · Otra parte <strong>{money(split.shares.other, currency)}</strong></p>}
+      {split.shares && <p className="notice">{split.custom && <>Total <strong>{money(split.shares.mine + split.shares.other, currency)}</strong> · </>}Mi parte <strong>{money(split.shares.mine, currency)}</strong> · Otra parte <strong>{money(split.shares.other, currency)}</strong></p>}
       {invitation ? <small>Invitación enviada a {invitation.recipientEmail}. Podés gestionarla desde Compartir.</small> :
         <label>Correo para invitar <small>Opcional. Si lo completás, se envía una invitación al guardar.</small>
           <input name="inviteEmail" type="email" maxLength={254} />

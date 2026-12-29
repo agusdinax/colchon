@@ -151,19 +151,19 @@ function StatementForm({ card, month, close, done }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [amount, setAmount] = useState('');
-  const totalMinor = parseMinor(amount, card.currency);
-  const split = usePaymentSplit(totalMinor, card.currency);
+  const inputMinor = parseMinor(amount, card.currency);
+  const split = usePaymentSplit(inputMinor, card.currency);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    if (!totalMinor) return setError('Ingresá el importe total del resumen.');
+    if (!inputMinor) return setError('Ingresá un importe mayor a cero.');
     if (!split.valid) return setError(INVALID_SPLIT_MESSAGE);
     setBusy(true);
     setError('');
     try {
       await api('/cards/' + card.id + '/statements', { method: 'POST', data: {
-        statementMonth: month, totalMinor, ...split.fields(form), dueDate: form.get('dueDate'),
+        statementMonth: month, ...split.fields(form), dueDate: form.get('dueDate'),
         description: form.get('description'), reminderDays: Number(form.get('reminderDays')),
       } });
       done();
@@ -174,7 +174,7 @@ function StatementForm({ card, month, close, done }: {
   return <Modal title="Planificar resumen" close={() => !busy && close()}>
     <form className="form-stack" onSubmit={submit}>
       <p>{card.name} · {monthLabel(month)}</p>
-      <label>Importe total {card.currency}<input name="total" inputMode="decimal" required autoFocus placeholder="0,00" maxLength={21}
+      <label>{split.custom ? 'Cuánto pago yo' : 'Importe total'} {card.currency}<input name="total" inputMode="decimal" required autoFocus placeholder="0,00" maxLength={21}
         value={amount} onChange={event => setAmount(event.target.value)} /></label>
       <label>Fecha de vencimiento<input name="dueDate" type="date" required min="2000-01-01" max="2099-12-31"
         defaultValue={whenDue(month, card.dueDay)} /></label>

@@ -37,11 +37,12 @@ test('conecta resúmenes de tarjeta con Planificar a partir de un gasto nuevo o 
   await dialog.getByRole('button', { name: 'Guardar tarjeta' }).click();
   await expect(card.getByText('Nota actualizada de la tarjeta')).toBeVisible();
   await card.getByRole('button', { name: 'Planificar resumen' }).click();
-  await dialog.getByLabel('Importe total ARS').fill('25000');
+  await dialog.getByLabel('Importe total ARS').fill('16500');
   await dialog.getByLabel('Descripción del resumen').fill('Compras del mes');
   await dialog.getByLabel('Dividir este gasto').check();
   await dialog.getByLabel('Cómo se divide').selectOption('CUSTOM');
   await dialog.getByLabel('Cuánto paga la otra persona').fill('8500');
+  await expect(dialog.getByLabel('Cuánto pago yo')).toHaveValue('16500');
   await dialog.getByRole('button', { name: 'Agregar a Planificar' }).click();
   await expect(card.getByText('$25.000')).toBeVisible();
   await expect(card.getByRole('button', { name: 'Planificar resumen' })).toHaveCount(0);
