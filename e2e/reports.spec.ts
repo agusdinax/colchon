@@ -28,6 +28,17 @@ test('desglosa los ingresos del mes por categoría y cuenta', async ({ page }) =
   await expect(detail).toContainText('Cobro 25000');
   await expect(detail).toContainText('Cobro 5000');
   await expect(detail).toContainText('Efectivo');
+
+  await page.getByRole('button', { name: 'Nuevo movimiento' }).click();
+  await page.getByRole('button', { name: 'Gasto', exact: true }).click();
+  await page.getByLabel('Importe ARS').fill('2000');
+  await page.getByLabel('Descripción').fill('Compra sin clasificar');
+  await page.getByRole('button', { name: 'Guardar movimiento' }).click();
+  const uncategorized = page.locator('details').filter({ hasText: 'Sin categoría' });
+  await expect(uncategorized).toContainText('$2.000');
+  await uncategorized.locator('summary').click();
+  await expect(uncategorized).toContainText('Compra sin clasificar');
+
   await page.getByLabel('Moneda del reporte').selectOption('USD');
   await expect(page.getByText('Sin ingresos registrados en este mes.')).toBeVisible();
 });

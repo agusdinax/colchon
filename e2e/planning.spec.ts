@@ -27,7 +27,7 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Registrar pago de Alquiler' }).click();
-  await page.getByLabel('Categoría', { exact: true }).selectOption({ label: 'Hogar' });
+  await expect(page.getByLabel('Categoría', { exact: true })).toHaveValue('');
   await page.getByLabel('Importe de este pago').fill('100000');
   await page.getByRole('button', { name: 'Confirmar pago' }).click();
   const myPart = page.getByRole('group', { name: 'Mi parte' });

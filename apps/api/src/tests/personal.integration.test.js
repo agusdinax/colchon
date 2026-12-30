@@ -192,6 +192,18 @@ test('personal ledger performs real writes, isolates private data and revokes se
   }, first);
   assert.equal(manualExpense.status, 201);
   const manual = await manualExpense.json();
+  const uncategorizedExpense = await request('/transactions', 'POST', {
+    ...draft, requestId: randomUUID(), date: today, categoryId: undefined, amountMinor: 2000,
+  }, first);
+  assert.equal(uncategorizedExpense.status, 201);
+  const uncategorized = await uncategorizedExpense.json();
+  assert.equal(uncategorized.categoryId, null);
+  const uncategorizedPath = '/transactions/' + uncategorized.id;
+  const expenseUpdate = { ...change, date: today, amountMinor: 2000 };
+  const assigned = await request(uncategorizedPath, 'PATCH', expenseUpdate, first);
+  assert.equal((await assigned.json()).categoryId, expense.id);
+  const cleared = await request(uncategorizedPath, 'PATCH', { ...expenseUpdate, categoryId: null }, first);
+  assert.equal((await cleared.json()).categoryId, null);
   const dashboardPath = '/dashboard?month=' + month + '&currency=ARS';
   const beforePaying = await (await request(dashboardPath, 'GET', undefined, first)).json();
   assert.equal(beforePaying.plannedPaid, '0');
@@ -209,14 +221,19 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal(linked[0].amountMinor, 42500001);
   const afterPaying = await (await request(dashboardPath, 'GET', undefined, first)).json();
   assert.equal(afterPaying.plannedPaid, '42500001');
-  assert.equal(afterPaying.expense, '1250000');
+  assert.equal(afterPaying.expense, '1252000');
   assert.equal(afterPaying.balance, (BigInt(beforePaying.balance) - 42500001n).toString());
-  assert.deepEqual(afterPaying.expensesByCategory, [{ categoryId: expense.id, amount: '1250000', count: 1 }]);
+  assert.deepEqual(afterPaying.expensesByCategory, [
+    { categoryId: expense.id, amount: '1250000', count: 1 },
+    { categoryId: null, amount: '2000', count: 1 },
+  ]);
   const categoryPath = '/transactions?month=' + month + '&kind=EXPENSE&categoryId=' + expense.id;
   const generalItems = await (await request(categoryPath + '&planned=false', 'GET', undefined, first)).json();
   const plannedItems = await (await request(categoryPath + '&planned=true', 'GET', undefined, first)).json();
   assert.deepEqual(generalItems.items.map(item => item.id), [manual.id]);
   assert.deepEqual(plannedItems.items, linked);
+  const uncategorizedItems = await (await request('/transactions?month=' + month + '&kind=EXPENSE&planned=false&categoryId=none', 'GET', undefined, first)).json();
+  assert.deepEqual(uncategorizedItems.items.map(item => item.id), [uncategorized.id]);
   assert.equal((await request('/transactions/' + linked[0].id, 'DELETE', undefined, first)).status, 409);
   assert.equal(await AuditLog.countDocuments({ action: 'planning:mark_paid' }), 1);
   assert.equal((await request(otherPartPath, 'PATCH', { date: today }, first)).status, 204);
@@ -308,12 +325,12 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const recipientAccount = (await balances(second))[0];
   const recipientCategories = await (await request('/categories', 'GET', undefined, second)).json();
   const recipientExpense = recipientCategories.find(item => item.kind === 'EXPENSE');
-  const recipientPayment = { accountId: recipientAccount.id, categoryId: recipientExpense.id, date: today, amountMinor: 150000, requestId: randomUUID() };
+  const recipientPayment = { accountId: recipientAccount.id, date: today, amountMinor: 150000, requestId: randomUUID() };
   const ledgerPath = '/planning/shared/' + inviteToCard.id + '/pay';
   assert.equal((await request(ledgerPath, 'POST', recipientPayment, first)).status, 404);
   assert.equal((await request(ledgerPath, 'POST', { ...recipientPayment, accountId: account.id }, second)).status, 404);
   const senderBefore = (await balances(first)).find(item => item.id === account.id).balance;
-  assert.equal((await request(ledgerPath, 'POST', recipientPayment, second)).status, 204);
+  assert.equal((await request(ledgerPath, 'POST', { ...recipientPayment, categoryId: null }, second)).status, 204);
   assert.equal((await request(ledgerPath, 'POST', recipientPayment, second)).status, 204);
   assert.equal((await balances(second))[0].balance, (BigInt(recipientAccount.balance) - 150000n).toString());
   assert.equal((await balances(first)).find(item => item.id === account.id).balance, senderBefore);
@@ -324,6 +341,7 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const receiptsPath = '/planning/shared/' + inviteToCard.id + '/receipts';
   const [recipientReceipt] = await (await request(receiptsPath, 'GET', undefined, second)).json();
   assert.equal(recipientReceipt.amountMinor, 150000);
+  assert.equal(recipientReceipt.categoryId, null);
   const receiptPath = receiptsPath + '/' + recipientReceipt.id;
   const correction = { accountId: recipientAccount.id, categoryId: recipientExpense.id, date: today, amountMinor: 100000 };
   assert.equal((await request(receiptPath, 'PATCH', correction, first)).status, 404);
@@ -332,6 +350,10 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const [correctedReceipt] = await (await request(receiptsPath, 'GET', undefined, second)).json();
   assert.equal(correctedReceipt.id, recipientReceipt.id);
   assert.equal(correctedReceipt.amountMinor, 100000);
+  assert.equal(correctedReceipt.categoryId, recipientExpense.id);
+  assert.equal((await request(receiptPath, 'PATCH', { ...correction, categoryId: null }, second)).status, 204);
+  const [clearedReceipt] = await (await request(receiptsPath, 'GET', undefined, second)).json();
+  assert.equal(clearedReceipt.categoryId, null);
   assert.equal((await balances(second))[0].balance, (BigInt(recipientAccount.balance) - 100000n).toString());
   const [correctedShared] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
   assert.equal(correctedShared.otherPaidMinor, 100000);

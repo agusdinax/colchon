@@ -19,4 +19,6 @@ test('movement validation rejects invalid dates, unknown properties and noninteg
   assert.equal(movement.safeParse({ ...record, date: '2025-02-29' }).success, false);
   assert.equal(movement.safeParse({ ...record, amountMinor: 0.5 }).success, false);
   assert.equal(movement.safeParse({ ...record, userId: id }).success, false);
+  assert.equal(movement.parse({ ...record, categoryId: undefined }).categoryId, null);
+  assert.equal(movement.safeParse({ ...record, kind: 'INCOME', categoryId: null }).success, false);
 });
