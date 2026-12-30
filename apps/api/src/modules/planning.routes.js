@@ -8,7 +8,7 @@ import {
   paymentsInMonth, recordPlannedPayment, REMINDER_DAYS,
 } from '../services/planning.js';
 import { getPlanningMonths, getSentPlanning, getSharedPlanning, invite, respondToShare, revokeShare, shareForOwner } from '../services/planning-sharing.js';
-import { CURRENCY, DATE, ID, MONTH, inviteEmail, paymentSplitFields } from './validation.js';
+import { CURRENCY, DATE, ID, MONTH, inviteEmail, optionalCategory, paymentSplitFields } from './validation.js';
 
 const payment = z.strictObject({
   name: z.string().trim().min(1).max(120),
@@ -17,8 +17,8 @@ const payment = z.strictObject({
   dueDate: DATE, reminderDays: z.number().int().refine(value => REMINDER_DAYS.includes(value)),
 });
 const amount = z.number().int().positive().max(MAX_MINOR);
-const receipt = z.strictObject({ accountId: ID, categoryId: ID, date: DATE, amountMinor: amount });
-const pay = z.strictObject({ accountId: ID, categoryId: ID, date: DATE, amountMinor: amount.optional(), requestId: z.uuid().optional() })
+const receipt = z.strictObject({ accountId: ID, categoryId: optionalCategory, date: DATE, amountMinor: amount });
+const pay = receipt.extend({ amountMinor: amount.optional(), requestId: z.uuid().optional() })
   .refine(input => input.amountMinor === undefined || input.requestId !== undefined);
 const context = req => ({
   spaceId: req.space._id, userId: req.user.id, today: dateInZone(req.user.timeZone),

@@ -3,6 +3,7 @@ import { ACCOUNT_ICONS, CATEGORY_ICONS } from '../../../../packages/domain/categ
 import { MAX_MINOR } from '../../../../packages/domain/money.js';
 
 export const ID = z.string().regex(/^[a-f0-9]{24}$/);
+export const optionalCategory = ID.nullable().default(null);
 export const CURRENCY = z.enum(['ARS', 'USD', 'USDT']);
 export const KIND = z.enum(['INCOME', 'EXPENSE']);
 export const MONTH = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/);
@@ -40,7 +41,7 @@ export const paymentSplitFields = {
   otherMinor: z.number().int().min(1).max(MAX_MINOR).optional(),
 };
 export const movement = z.strictObject({
-  accountId: ID, categoryId: ID, kind: KIND, amountMinor: z.number().int().min(1).max(MAX_MINOR),
+  accountId: ID, categoryId: optionalCategory, kind: KIND, amountMinor: z.number().int().min(1).max(MAX_MINOR),
   date: DATE, description: z.string().trim().max(120),
-});
-export const newMovement = movement.extend({ requestId: z.uuid() });
+}).refine(input => input.kind === 'EXPENSE' || input.categoryId !== null, { path: ['categoryId'] });
+export const newMovement = movement.safeExtend({ requestId: z.uuid() });

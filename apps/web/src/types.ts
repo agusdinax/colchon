@@ -28,7 +28,7 @@ export interface Category { id: string; name: string; kind: Kind; icon: Category
 export interface MovementInput {
   kind: Kind;
   accountId: string;
-  categoryId: string;
+  categoryId: string | null;
   amountMinor: number;
   description: string;
   date: string;
@@ -41,7 +41,7 @@ export interface Dashboard {
   plannedPaid: string;
   accounts: AccountBalance[];
   incomeByCategory: Dashboard['expensesByCategory'];
-  expensesByCategory: { categoryId: string; amount: string; count: number }[];
+  expensesByCategory: { categoryId: string | null; amount: string; count: number }[];
   recent: Movement[];
 }
 export interface Cursor { id: string; date: string }

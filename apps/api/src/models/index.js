@@ -40,7 +40,7 @@ export const Category = model('Category', {
 }, [[{ spaceId: 1, kind: 1, name: 1 }, { unique: true }]]);
 
 export const Transaction = model('Transaction', {
-  spaceId: ref, authorId: ref, accountId: ref, categoryId: ref, kind: String,
+  spaceId: ref, authorId: ref, accountId: ref, categoryId: objectId, kind: String,
   currency: String, amountMinor: Number, date: String, description: String,
   requestId: { type: String, required: true }, requestFingerprint: String, plannedPaymentId: objectId, deletedAt: Date,
 }, [

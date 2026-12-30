@@ -68,10 +68,11 @@ export function Report({ data, plans, shared, categories, month, currency }: {
           {rows.length ? <small>Abrí una categoría para ver sus movimientos.</small> : <p>Sin {label}s registrados en este mes.</p>}
           {rows.map(row => {
             const share = percent(BigInt(row.amount), income ? BigInt(data.income) : expense);
-            const name = categoryNames.get(row.categoryId) ?? 'Sin categoría';
-            const query = new URLSearchParams({ month, currency, kind, categoryId: row.categoryId });
+            const categoryId = row.categoryId ?? 'none';
+            const name = categoryNames.get(categoryId) ?? 'Sin categoría';
+            const query = new URLSearchParams({ month, currency, kind, categoryId });
             if (!income) query.set('planned', 'false');
-            return <CategoryDetail key={row.categoryId} name={name} accounts={data.accounts}
+            return <CategoryDetail key={categoryId} name={name} accounts={data.accounts}
               query={query.toString()}
               kind={kind} amount={format(row.amount)} share={share} count={row.count} />;
           })}

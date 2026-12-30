@@ -141,7 +141,7 @@ async function paymentPlan({ spaceId, userId }, id, asRecipient, session) {
 }
 
 const receiptView = ({ id, date, amountMinor, accountId, categoryId }) =>
-  ({ id, date, amountMinor, accountId: String(accountId), categoryId: String(categoryId) });
+  ({ id, date, amountMinor, accountId: String(accountId), categoryId: categoryId?.toString() ?? null });
 
 export async function listPaymentReceipts(context, id, asRecipient = false) {
   const record = await paymentPlan(context, id, asRecipient);
@@ -195,7 +195,7 @@ export async function recordPlannedPayment({ spaceId, userId, today }, id, { req
     const record = await paymentPlan({ spaceId, userId }, id, asRecipient, session);
     const matches = transaction => transaction?.plannedPaymentId?.toString() === record.id
       && transaction.accountId.toString() === input.accountId
-      && transaction.categoryId.toString() === input.categoryId && transaction.date === input.date;
+      && (transaction.categoryId?.toString() ?? null) === input.categoryId && transaction.date === input.date;
     if (requestId) {
       const existing = await Transaction.findOne({ requestId, spaceId }).session(session);
       if (existing) {

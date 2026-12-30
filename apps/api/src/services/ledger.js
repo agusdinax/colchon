@@ -9,7 +9,7 @@ export const accountView = ({ id, name, currency, openingMinor, kind, icon }) =>
   ({ id, name, currency, openingMinor, kind, icon: icon ?? defaultAccountIcon(kind) });
 export const categoryView = ({ id, name, kind, icon }) => ({ id, name, kind, icon: icon ?? defaultCategoryIcon(name) });
 export const movementView = ({ id, date, accountId, categoryId, description, currency, amountMinor, kind, plannedPaymentId }) =>
-  ({ id, date, accountId: String(accountId), categoryId: String(categoryId), description, currency, amountMinor, kind, plannedPaymentId: plannedPaymentId?.toString() });
+  ({ id, date, accountId: String(accountId), categoryId: categoryId?.toString() ?? null, description, currency, amountMinor, kind, plannedPaymentId: plannedPaymentId?.toString() });
 
 const unavailable = () => new ApiError(404, 'NOT_FOUND', 'El recurso no está disponible.');
 
@@ -19,8 +19,10 @@ export async function validateReferences(spaceId, input, session) {
     { _id: input.accountId, spaceId }, { $inc: { movementRevision: 1 } }, { session }
   );
   if (!account) throw unavailable();
-  const category = await Category.findOne({ _id: input.categoryId, spaceId, kind: input.kind }).session(session);
-  if (!category) throw unavailable();
+  if (input.categoryId != null) {
+    const category = await Category.exists({ _id: input.categoryId, spaceId, kind: input.kind }).session(session);
+    if (!category) throw unavailable();
+  }
   return account.currency;
 }
 
@@ -118,7 +120,7 @@ export async function dashboard(spaceId, currency, month) {
       .sort({ date: -1, _id: -1 }).limit(5).session(session);
     const groups = await Transaction.aggregate([
       { $match: { ...scoped, date: { $regex: '^' + month + '-' }, plannedPaymentId: null } },
-      { $group: { _id: { kind: '$kind', categoryId: '$categoryId' }, amount: { $sum: { $toDecimal: '$amountMinor' } }, count: { $sum: 1 } } },
+      { $group: { _id: { kind: '$kind', categoryId: { $ifNull: ['$categoryId', null] } }, amount: { $sum: { $toDecimal: '$amountMinor' } }, count: { $sum: 1 } } },
       { $sort: { amount: -1, _id: 1 } },
       { $project: { _id: 0, categoryId: { $toString: '$_id.categoryId' }, kind: '$_id.kind', amount: { $toString: '$amount' }, count: 1 } },
     ]).session(session);

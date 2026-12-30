@@ -33,7 +33,7 @@ export function MovementForm({ accounts, categories, user, initial, original, do
     const fields = new FormData(event.currentTarget);
     const amountMinor = account && parseMinor(String(fields.get('amount')), account.currency);
     if (!amountMinor) return setError('Ingresá un importe mayor a cero con los decimales de la moneda.');
-    const data = { accountId, categoryId: currentCategory, kind, amountMinor, description: String(fields.get('description')), date: String(fields.get('date')) };
+    const data = { accountId, categoryId: currentCategory || null, kind, amountMinor, description: String(fields.get('description')), date: String(fields.get('date')) };
     const serialized = JSON.stringify(data);
     if (lastRequest.current?.serialized !== serialized) lastRequest.current = { serialized, id: requestId() };
     setBusy(true);
@@ -78,8 +78,10 @@ export function MovementForm({ accounts, categories, user, initial, original, do
         <button type="button" aria-pressed={kind === 'INCOME'} onClick={() => setKind('INCOME')}><Icon name="down" size={18} /> Ingreso</button>
       </div>
       <label>Importe {account?.currency}<input name="amount" inputMode="decimal" required maxLength={21} placeholder="0,00" autoFocus defaultValue={original && minorInput(original.amountMinor, original.currency)} /></label>
-      <label>Categoría<select aria-label="Categoría" value={currentCategory} onChange={event => setCategory(event.target.value)} required>
-        <option value="">Elegí una categoría</option>{filteredCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      <label>Categoría {kind === 'EXPENSE' && <small>Opcional</small>}
+        <select aria-label="Categoría" value={currentCategory} onChange={event => setCategory(event.target.value)} required={kind === 'INCOME'}>
+        <option value="">{kind === 'INCOME' ? 'Elegí una categoría' : 'Sin categoría'}</option>
+        {filteredCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
       <label>Cuenta<select aria-label="Cuenta" value={accountId} onChange={event => setAccount(event.target.value)} required>
         <option value="">Elegí una cuenta</option>{accounts.map(item => <option key={item.id} value={item.id}>{item.name} · {item.currency}</option>)}

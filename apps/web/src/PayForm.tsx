@@ -22,7 +22,8 @@ export function PayForm({ payment, today, accounts, categories, close, done, pat
     event.preventDefault();
     const amountMinor = parseMinor(amount, payment.currency);
     if (!amountMinor || amountMinor > remaining) return setError('Ingresá un importe válido que no supere lo pendiente.');
-    const data = { ...Object.fromEntries(new FormData(event.currentTarget)), amountMinor };
+    const fields = new FormData(event.currentTarget);
+    const data = { ...Object.fromEntries(fields), categoryId: fields.get('categoryId') || null, amountMinor };
     const payload = JSON.stringify(data);
     if (attempt.current?.payload !== payload) attempt.current = { payload, id: requestId() };
     setBusy(true);
@@ -46,7 +47,7 @@ export function PayForm({ payment, today, accounts, categories, close, done, pat
         {(payment.shared || receipt) && <label>Importe de este pago<input inputMode="decimal" required value={amount}
           onChange={event => setAmount(event.target.value)} /></label>}
         <label>Cuenta<select aria-label="Cuenta" name="accountId" required defaultValue={receipt?.accountId}>{matchingAccounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-        <label>Categoría<select aria-label="Categoría" name="categoryId" required defaultValue={receipt?.categoryId ?? ""}><option value="">Elegí una categoría</option>
+        <label>Categoría <small>Opcional</small><select aria-label="Categoría" name="categoryId" defaultValue={receipt?.categoryId ?? ''}><option value="">Sin categoría</option>
           {expenses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Fecha del pago<input type="date" name="date" required min="2000-01-01" max={today} defaultValue={receipt?.date ?? today} /></label>
         {error && <p className="notice error" role="alert">{error}</p>}

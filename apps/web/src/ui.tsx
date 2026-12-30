@@ -94,7 +94,7 @@ export function MovementList({ items, categories, accounts, onEdit }: {
         <span className={'tile ' + (income ? 'lime' : 'lavender')}><Icon name={selected?.icon ?? (income ? 'down' : 'up')} size={18} /></span>
         <span className="movement-label">
           <strong>{item.description || category}</strong>
-          <small>{planned && selected && 'Pago planificado · '}{category} · {shortDate(item.date)}</small>
+          <small>{planned && selected && 'Pago planificado · '}{!planned && !item.categoryId ? 'Sin categoría' : category} · {shortDate(item.date)}</small>
           {account && <small className="movement-account" id={accountLabel}>
             <Icon name={account.icon} size={14} /><span>{income ? 'Ingresó en ' : 'Desde '}{account.name}</span>
           </small>}
