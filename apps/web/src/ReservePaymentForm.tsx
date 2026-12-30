@@ -48,6 +48,7 @@ export function ReservePaymentForm({ name, currency, pending, reservation, path,
     {!accounts ? <Notice error={resource?.error} retry={() => setRevision(value => value + 1)} /> : account
       ? <form className="form-stack" onSubmit={save}>
         <p>Separá plata para <strong>{name}</strong>. El pago sigue pendiente hasta que lo registres.</p>
+        <small>Falta pagar {money(pending, currency)}</small>
         <label>Cuenta<select aria-label="Cuenta" value={account.id} onChange={event => {
           setAccount(event.target.value);
           setTransfer('');

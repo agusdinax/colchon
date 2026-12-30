@@ -128,28 +128,34 @@ export async function changePlannedPayment(context, id, input) {
       await ensureCapacity(spaceId, input.dueDate, session);
     }
     const reservations = { paymentId: record._id };
+    let ownReservation;
     if (!next) {
       await PaymentReservation.deleteMany(reservations).session(session);
-    } else if (next.currency !== record.currency || next.shareMinor !== record.shareMinor || next.totalMinor !== record.totalMinor) {
+    } else {
       const held = await PaymentReservation.find(reservations).session(session);
-      const conflict = held.some(item => !item.shareId && (next.currency !== record.currency
-        || item.amountMinor > next.shareMinor - paidAmount(record)));
-      if (conflict) throw new ApiError(409, 'RESERVATION_IN_USE', 'Ajustá las reservas del gasto antes de cambiar la moneda o reducir el importe.');
-      for (const item of held.filter(item => item.shareId)) {
-        const remaining = next.currency === record.currency
-          ? Math.max(0, next.totalMinor - next.shareMinor - (record.otherLedgerPaidMinor ?? 0)) : 0;
-        if (!remaining) await item.deleteOne({ session });
-        else if (item.amountMinor > remaining) {
+      if (next.currency !== record.currency && held.some(item => !item.shareId)) {
+        throw new ApiError(409, 'RESERVATION_IN_USE', 'Liberá tu reserva antes de cambiar la moneda del gasto.');
+      }
+      for (const item of held) {
+        const remaining = item.shareId
+          ? next.totalMinor - next.shareMinor - (record.otherLedgerPaidMinor ?? 0)
+          : next.shareMinor - paidAmount(record);
+        if (next.currency !== record.currency || remaining <= 0) {
+          await item.deleteOne({ session });
+          continue;
+        }
+        if (item.amountMinor > remaining) {
           item.amountMinor = remaining;
           await item.save({ session });
         }
+        if (!item.shareId) ownReservation = item;
       }
     }
     record.set(next ?? { state: 'CANCELLED' });
     await record.save({ session });
     await audit(session, userId, spaceId, input ? 'planning:update' : 'planning:cancel', id);
     if (inviteEmail) await invite(context, id, inviteEmail, session);
-    return paymentView(record, today);
+    return paymentView(record, today, ownReservation);
   });
 }
 

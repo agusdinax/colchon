@@ -462,6 +462,16 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal((await readAvailable()).balance, '3000000');
   assert.equal((await readAvailable()).available, '0');
   assert.equal((await readAvailable()).reserved, '3000000');
+  const adjustedDraft = { ...plan, name: reservable.name, totalMinor: 5000000 };
+  const adjustedPlan = await request(reservablePath, 'PATCH', adjustedDraft, first);
+  assert.equal(adjustedPlan.status, 200);
+  assert.deepEqual((await adjustedPlan.json()).reservation, { ...reserve, amountMinor: 2500000 });
+  assert.equal((await readAvailable()).available, '500000');
+  assert.equal((await readAvailable()).balance, '3000000');
+  const restoredPlan = await request(reservablePath, 'PATCH', { ...adjustedDraft, totalMinor: 6000000 }, first);
+  assert.equal(restoredPlan.status, 200);
+  assert.equal((await restoredPlan.json()).reservation.amountMinor, 2500000);
+  assert.equal((await request(reservationPath, 'PUT', reserve, first)).status, 204);
   assert.equal((await request('/transactions/' + savingsTransfer.id, 'DELETE', undefined, first)).status, 409);
   assert.equal((await request('/accounts/' + reserveAccount.id + '?moveTo=' + bank.id, 'DELETE', undefined, first)).status, 409);
   const alternative = await (await request('/planning/payments', 'POST', {

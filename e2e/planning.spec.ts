@@ -44,13 +44,20 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await alerts.getByRole('link', { name: /Alquiler/ }).click();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: 'Reservar plata de Alquiler' }).click();
+  await page.getByRole('button', { name: 'Editar Alquiler', exact: true }).click();
+  await page.getByRole('button', { name: 'Guardar y reservar plata' }).click();
   await page.getByRole('dialog').getByLabel('Cuenta', { exact: true }).selectOption({ label: 'Ahorros' });
-  await page.getByLabel('Importe a reservar').fill('125000');
+  await page.getByLabel('Importe a reservar').fill('120000');
   const transfers = page.getByLabel('Vincular transferencia');
   const matchingTransfer = transfers.getByRole('option', { name: /Separé para alquiler/ });
   await expect(matchingTransfer).toHaveCount(1);
   await transfers.selectOption(await matchingTransfer.getAttribute('value') ?? '');
+  await page.getByRole('button', { name: 'Guardar reserva' }).click();
+  await expect(page.getByText('Reservado $120.000 en Ahorros', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Editar Alquiler', exact: true }).click();
+  await page.getByRole('button', { name: 'Guardar y editar reserva' }).click();
+  await expect(page.getByLabel('Importe a reservar')).toHaveValue('120000,00');
+  await page.getByLabel('Importe a reservar').fill('125000');
   await page.getByRole('button', { name: 'Guardar reserva' }).click();
   await expect(page.getByText('Reservado $125.000 en Ahorros', { exact: true })).toBeVisible();
   await nav.getByRole('link', { name: 'Inicio' }).click();

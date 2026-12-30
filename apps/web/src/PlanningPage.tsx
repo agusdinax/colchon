@@ -73,7 +73,8 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
   const selectedFilter = PAYMENT_FILTERS.find(([value]) => value === params.get('filtro'))?.[0] ?? 'todos';
   const month = /^20\d{2}-(0[1-9]|1[0-2])$/.test(selectedMonth) ? selectedMonth : today.slice(0, 7);
   const currency = selectedCurrency === 'ARS' || selectedCurrency === 'USD' || selectedCurrency === 'USDT' ? selectedCurrency : user.currency;
-  const resource = useResource<PlannedPayment[]>('/planning/payments?month=' + month, revision);
+  const [planRevision, setPlanRevision] = useState(0);
+  const resource = useResource<PlannedPayment[]>('/planning/payments?month=' + month, revision + planRevision);
   const [sharedRevision, setSharedRevision] = useState(0);
   const sharedMonth = useResource<SharedPlanning>('/planning/shared?month=' + month, revision + sharedRevision, 15_000);
   const [active, setActive] = useState<{ mode: 'duplicate' | 'edit' | 'pay' | 'reserve' | 'share' | 'other' | 'history'; payment?: PlannedPayment }>();
@@ -100,14 +101,20 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
     setParams({ mes: month, moneda: currency, ...(filter === 'todos' ? {} : { filtro: filter }) }, { replace: true });
   }
   function close() { setActive(undefined); }
+  function showSavedPayment(payment: PlannedPayment) {
+    const next = new URLSearchParams({ mes: payment.dueDate.slice(0, 7), moneda: payment.currency });
+    if (paymentGroup(payment) === selectedFilter) next.set('filtro', selectedFilter);
+    setParams(next);
+  }
   function done(payment?: PlannedPayment) {
-    if (payment) {
-      const next = new URLSearchParams({ mes: payment.dueDate.slice(0, 7), moneda: payment.currency });
-      if (paymentGroup(payment) === selectedFilter) next.set('filtro', selectedFilter);
-      setParams(next);
-    }
+    if (payment) showSavedPayment(payment);
     refresh();
     close();
+  }
+  function reserveSavedPayment(payment: PlannedPayment) {
+    showSavedPayment(payment);
+    setPlanRevision(value => value + 1);
+    setActive({ mode: 'reserve', payment });
   }
 
   return <>
@@ -217,7 +224,8 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
     {active?.mode === 'share' && active.payment && <SharePlanDialog payment={active.payment} close={close} refresh={refresh} />}
     {active?.mode === 'duplicate' && active.payment && <PlanForm template={active.payment}
       date={nextDueDate(active.payment.dueDate)} currency={currency} close={close} done={done} />}
-    {active?.mode === 'edit' && <PlanForm original={active.payment} date={month === today.slice(0, 7) ? today : month + '-01'} currency={currency} close={close} done={done} />}
+    {active?.mode === 'edit' && <PlanForm original={active.payment} date={month === today.slice(0, 7) ? today : month + '-01'}
+      currency={currency} close={close} done={done} reserve={reserveSavedPayment} />}
     {active?.mode === 'pay' && active.payment && <PayForm payment={active.payment} path={'/planning/payments/' + active.payment.id + '/pay'} today={today} accounts={accounts} categories={categories} close={close} done={done} />}
     {active?.mode === 'reserve' && active.payment && <ReservePaymentForm name={active.payment.name} currency={active.payment.currency}
       pending={active.payment.shareMinor - active.payment.paidMinor} reservation={active.payment.reservation}
@@ -225,8 +233,9 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
   </>;
 }
 
-export function PlanForm({ original, template, date, currency, close, done, startDivided }: {
+export function PlanForm({ original, template, date, currency, close, done, reserve, startDivided }: {
   original?: PlannedPayment; template?: PlannedPayment; startDivided?: boolean; date: string; currency: Currency; close: () => void; done: (payment?: PlannedPayment) => void;
+  reserve?: (payment: PlannedPayment) => void;
 }) {
   const initial = original ?? template;
   const statementMonth = template?.cardId && template.statementMonth
@@ -239,6 +248,9 @@ export function PlanForm({ original, template, date, currency, close, done, star
   const [cancel, setCancel] = useState(false);
   const minor = parseMinor(amount, chosenCurrency);
   const split = usePaymentSplit(minor, chosenCurrency, initial, startDivided);
+  const myShare = split.shared ? split.shares?.mine : minor;
+  const excess = original?.reservation && myShare && chosenCurrency === original.currency
+    ? original.reservation.amountMinor - Math.max(0, myShare - original.paidMinor) : 0;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -259,7 +271,8 @@ export function PlanForm({ original, template, date, currency, close, done, star
         : await api<PlannedPayment>('/planning/payments' + (original ? '/' + original.id : ''), {
             method: original ? 'PATCH' : 'POST', data: { ...data, name: form.get('name'), currency: chosenCurrency },
           });
-      done(payment);
+      if (reserve && (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'reserve') reserve(payment);
+      else done(payment);
     } catch (error) { setError(message(error)); }
     finally { setBusy(false); }
   }
@@ -296,8 +309,12 @@ export function PlanForm({ original, template, date, currency, close, done, star
         <option value={0}>El día del vencimiento</option><option value={1}>Un día antes</option><option value={3}>Tres días antes</option><option value={7}>Siete días antes</option>
       </select></label>
       <PaymentSplitFields split={split} currency={chosenCurrency} payWith={initial?.payWith} invitation={original?.invitation} />
+      {excess > 0 && <p className="notice">Al guardar, se liberarán {money(excess, chosenCurrency)} de la reserva.</p>}
       {error && <p className="notice error" role="alert">{error}</p>}
       <button className="button primary stretch" disabled={busy}>{busy ? 'Guardando…' : 'Guardar gasto planificado'}</button>
+      {original && reserve && <button type="submit" className="button neutral" value="reserve" disabled={busy}>
+        {original.reservation ? 'Guardar y editar reserva' : 'Guardar y reservar plata'}
+      </button>}
       {original && <button type="button" className="text-button danger-text" disabled={busy} onClick={() => { setError(''); setCancel(true); }}>Cancelar este gasto</button>}
     </form>}
   </Modal>;
