@@ -98,7 +98,13 @@ export function AccountsPage({ revision, refresh, add, transfer, editAccount }: 
             onClick={() => editAccount(item)}><Icon name="edit" size={18} /> Editar</button>
         </div>
         <h2>{item.name}</h2><p>{accountKinds[item.kind]} · {item.currency}</p>
-        <div className="account-card-balance"><small>Saldo actual</small><strong>{money(item.balance, item.currency)}</strong></div>
+        <div className="account-card-balance">
+          <small>Saldo actual</small><strong>{money(item.balance, item.currency)}</strong>
+          {item.reserved !== '0' && <>
+            <small>Reservado {money(item.reserved, item.currency)}</small>
+            <small>Disponible {money(item.available, item.currency)}</small>
+          </>}
+        </div>
       </article>)}
     </div>}
   </>;

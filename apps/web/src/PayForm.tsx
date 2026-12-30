@@ -6,7 +6,7 @@ import { Modal } from './ui';
 import type { Account, Category, PaymentReceipt, PlannedPayment } from './types';
 
 export function PayForm({ payment, today, accounts, categories, close, done, path, unrecorded, receipt }: {
-  payment: Pick<PlannedPayment, 'name' | 'currency' | 'shareMinor' | 'paidMinor' | 'shared'>;
+  payment: Pick<PlannedPayment, 'name' | 'currency' | 'shareMinor' | 'paidMinor' | 'shared' | 'reservation'>;
   path: string; unrecorded?: number; receipt?: PaymentReceipt; today: string; accounts: Account[]; categories: Category[];
   close: () => void; done: (payment?: PlannedPayment) => void;
 }) {
@@ -43,10 +43,11 @@ export function PayForm({ payment, today, accounts, categories, close, done, pat
     <form className="form-stack" onSubmit={submit}>
       <p>{receipt ? 'Importe máximo para este pago' : unrecorded ? 'Te falta registrar' : 'Te falta pagar'} <strong>{money(remaining, payment.currency)}</strong> de {payment.name}.</p>
       {Boolean(unrecorded) && <p className="muted">Ya se informaron {money(unrecorded ?? 0, payment.currency)} de pago sin movimiento. Registrá solo el importe que salió de tu cuenta.</p>}
+      {!receipt && payment.reservation && <p className="muted">Tenés {money(payment.reservation.amountMinor, payment.currency)} reservados. Al pagar se libera la reserva por el importe registrado.</p>}
       {matchingAccounts.length ? <>
         {(payment.shared || receipt) && <label>Importe de este pago<input inputMode="decimal" required value={amount}
           onChange={event => setAmount(event.target.value)} /></label>}
-        <label>Cuenta<select aria-label="Cuenta" name="accountId" required defaultValue={receipt?.accountId}>{matchingAccounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <label>Cuenta<select aria-label="Cuenta" name="accountId" required defaultValue={receipt?.accountId ?? payment.reservation?.accountId}>{matchingAccounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Categoría <small>Opcional</small><select aria-label="Categoría" name="categoryId" defaultValue={receipt?.categoryId ?? ''}><option value="">Sin categoría</option>
           {expenses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         <label>Fecha del pago<input type="date" name="date" required min="2000-01-01" max={today} defaultValue={receipt?.date ?? today} /></label>

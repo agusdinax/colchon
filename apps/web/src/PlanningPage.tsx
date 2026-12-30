@@ -8,6 +8,7 @@ import { PlannedPaymentCard } from './PlannedPaymentCard';
 import { INVALID_SPLIT_MESSAGE, PaymentSplitFields, usePaymentSplit } from './PaymentSplitFields';
 import { PaymentHistory } from './PaymentHistory';
 import { PayForm } from './PayForm';
+import { ReservePaymentForm } from './ReservePaymentForm';
 import { MonthPicker } from './MonthPicker';
 import { PartPaymentDialog } from './PartPaymentDialog';
 import { Icon } from './icons';
@@ -75,7 +76,7 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
   const resource = useResource<PlannedPayment[]>('/planning/payments?month=' + month, revision);
   const [sharedRevision, setSharedRevision] = useState(0);
   const sharedMonth = useResource<SharedPlanning>('/planning/shared?month=' + month, revision + sharedRevision, 15_000);
-  const [active, setActive] = useState<{ mode: 'duplicate' | 'edit' | 'pay' | 'share' | 'other' | 'history'; payment?: PlannedPayment }>();
+  const [active, setActive] = useState<{ mode: 'duplicate' | 'edit' | 'pay' | 'reserve' | 'share' | 'other' | 'history'; payment?: PlannedPayment }>();
   const items = resource?.data?.filter(item => item.currency === currency);
   const visible = items?.filter(item => selectedFilter === 'todos' || paymentGroup(item) === selectedFilter);
   const pending = items?.filter(item => item.status === 'PENDING' || item.status === 'OVERDUE') ?? [];
@@ -135,6 +136,8 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
           <span className="tile lime"><Icon name="bell" /></span><span>Me falta pagar</span>
           <strong>{money(sum(item => Math.max(0, item.shareMinor - item.paidMinor)), currency)}</strong>
           <small>Ya pagué {money(sum(item => item.paidMinor), currency)}</small>
+          <small>Reservado {money(sum(item => item.reservation?.amountMinor ?? 0), currency)}</small>
+          <small>Falta separar {money(sum(item => Math.max(0, item.shareMinor - item.paidMinor - (item.reservation?.amountMinor ?? 0))), currency)}</small>
         </article>
       </section> : <Notice error={sharedMonth?.error} retry={() => setSharedRevision(value => value + 1)} />}
       <section className="panel tile-panel planning-list">
@@ -153,7 +156,11 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
           return <PlannedPaymentCard key={item.id} id={'pago-' + item.id} highlighted={targetId === item.id} name={item.name} description={item.description}
             currency={item.currency} totalMinor={item.totalMinor} dueDate={item.dueDate}
             parts={[
-              { label: 'Mi parte', amountMinor: item.shared ? item.shareMinor : undefined, status: item.status, paidDate: item.paidDate, paidMinor: item.paidMinor },
+              {
+                label: 'Mi parte', amountMinor: item.shared ? item.shareMinor : undefined,
+                status: item.status, paidDate: item.paidDate, paidMinor: item.paidMinor,
+                reservation: item.reservation && { ...item.reservation, accountName: accounts.find(account => account.id === item.reservation?.accountId)?.name },
+              },
               ...(item.shared ? [{
                 label: item.payWith || 'Otra parte', amountMinor: item.otherMinor,
                 status: otherStatus(item, today), paidDate: item.otherPaidDate, paidMinor: item.otherPaidMinor,
@@ -169,6 +176,9 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
             actions={(canDuplicate || canPay || canShare || canMarkOther || item.paidMinor > 0) && <>
               {canPay && <button className="button primary" onClick={() => setActive({ mode: 'pay', payment: item })}>
                 Registrar pago<span className="sr-only"> de {item.name}</span>
+              </button>}
+              {canPay && <button className="button neutral" onClick={() => setActive({ mode: 'reserve', payment: item })}>
+                {item.reservation ? 'Editar reserva' : 'Reservar plata'}<span className="sr-only"> de {item.name}</span>
               </button>}
               {item.paidMinor > 0 && <button className="button neutral" onClick={() => setActive({ mode: 'history', payment: item })}>
                 Editar mis pagos<span className="sr-only"> de {item.name}</span>
@@ -209,6 +219,9 @@ export function PlanningPage({ user, accounts, categories, revision, refresh }: 
       date={nextDueDate(active.payment.dueDate)} currency={currency} close={close} done={done} />}
     {active?.mode === 'edit' && <PlanForm original={active.payment} date={month === today.slice(0, 7) ? today : month + '-01'} currency={currency} close={close} done={done} />}
     {active?.mode === 'pay' && active.payment && <PayForm payment={active.payment} path={'/planning/payments/' + active.payment.id + '/pay'} today={today} accounts={accounts} categories={categories} close={close} done={done} />}
+    {active?.mode === 'reserve' && active.payment && <ReservePaymentForm name={active.payment.name} currency={active.payment.currency}
+      pending={active.payment.shareMinor - active.payment.paidMinor} reservation={active.payment.reservation}
+      path={'/planning/payments/' + active.payment.id + '/reservation'} close={close} done={() => done()} />}
   </>;
 }
 

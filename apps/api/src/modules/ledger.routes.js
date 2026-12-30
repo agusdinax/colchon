@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { FinancialAccount, Category, Transaction } from '../models/index.js';
+import { FinancialAccount, Category, PaymentReservation, Transaction } from '../models/index.js';
 import { ApiError, validate } from '../middleware/errors.js';
 import { accountView, categoryView, changeMovement, createMovement, dashboard, listAccountBalances, movementView } from '../services/ledger.js';
 import { audit } from '../services/security.js';
@@ -41,9 +41,9 @@ export function ledgerRoutes(sessions) {
     const updated = await mongoose.connection.transaction(async session => {
       const record = await FinancialAccount.findOne({ _id: id, spaceId: req.space.id }).session(session);
       if (!record) throw new ApiError(404, 'NOT_FOUND', 'La cuenta no está disponible.');
-      if (input.currency && input.currency !== record.currency && await Transaction.exists({
+      if (input.currency && input.currency !== record.currency && (await Transaction.exists({
         spaceId: req.space.id, deletedAt: null, $or: accountSides(id),
-      }).session(session)) {
+      }).session(session) || await PaymentReservation.exists({ spaceId: req.space.id, accountId: id }).session(session))) {
         throw new ApiError(409, 'ACCOUNT_IN_USE', 'No podés cambiar la moneda de una cuenta con movimientos.');
       }
       await audit(session, req.user.id, req.space.id, 'accounts:update', record.id);
@@ -60,6 +60,9 @@ export function ledgerRoutes(sessions) {
     await mongoose.connection.transaction(async session => {
       const record = await FinancialAccount.findOneAndDelete({ _id: id, spaceId }, { session });
       if (!record) throw new ApiError(404, 'NOT_FOUND', 'La cuenta no está disponible.');
+      if (await PaymentReservation.exists({ spaceId, accountId: id }).session(session)) {
+        throw new ApiError(409, 'ACCOUNT_RESERVED', 'Esta cuenta tiene plata reservada. Cambiá la cuenta de la reserva o liberala en Planificar.');
+      }
       const scope = { spaceId, deletedAt: null };
       if (moveTo) {
         const destination = await FinancialAccount.findOneAndUpdate(
@@ -111,11 +114,11 @@ export function ledgerRoutes(sessions) {
     const query = validate(z.strictObject({
       currency: CURRENCY.optional(), month: MONTH.optional(), kind: MOVEMENT_KIND.optional(),
       planned: z.enum(['true', 'false']).optional(),
-      accountId: ID.optional(), categoryId: z.union([ID, z.literal('none')]).optional(),
+      accountId: ID.optional(), destinationAccountId: ID.optional(), categoryId: z.union([ID, z.literal('none')]).optional(),
       beforeId: ID.optional(), beforeDate: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).optional(),
     }).refine(value => Boolean(value.beforeId) === Boolean(value.beforeDate)), req.query);
     const filter = { spaceId: req.space.id, deletedAt: null };
-    for (const key of ['currency', 'kind']) if (query[key]) filter[key] = query[key];
+    for (const key of ['currency', 'kind', 'destinationAccountId']) if (query[key]) filter[key] = query[key];
     if (query.accountId) filter.$and = [{ $or: accountSides(query.accountId) }];
     if (query.categoryId) filter.categoryId = query.categoryId === 'none' ? null : query.categoryId;
     if (query.planned) filter.plannedPaymentId = query.planned === 'true' ? { $ne: null } : null;

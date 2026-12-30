@@ -3,6 +3,7 @@ import { api, message, money, shortDate, useResource } from './client';
 import { PlannedPaymentCard } from './PlannedPaymentCard';
 import { PaymentHistory } from './PaymentHistory';
 import { PayForm } from './PayForm';
+import { ReservePaymentForm } from './ReservePaymentForm';
 import { Icon } from './icons';
 import { Modal, Notice } from './ui';
 import type { Account, Category, Currency, IncomingInvitation, InvitationState, PlannedPayment, PlanningStatus, SharedPlanning } from './types';
@@ -63,6 +64,7 @@ export function SharedPlanningPanel({ today, revision, accounts, categories, ref
   const [busy, setBusy] = useState('');
   const [history, setHistory] = useState<SharedPlanning['accepted'][number]>();
   const [paymentStatus, setPaymentStatus] = useState<SharedPlanning['accepted'][number]>();
+  const [reservation, setReservation] = useState<SharedPlanning['accepted'][number]>();
 
   const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
   const accepted = resource?.data?.accepted ?? [];
@@ -112,12 +114,20 @@ export function SharedPlanningPanel({ today, revision, accounts, categories, ref
           currency={item.currency} dueDate={item.dueDate} totalMinor={item.totalMinor}
           details={<small>{item.currency} · {item.dueDate.slice(0, 4)}</small>}
           parts={[
-            { label: 'Mi parte', amountMinor: item.shareMinor, status: cancelled ? 'CANCELLED' : item.otherPaidDate && item.otherPaidMinor === item.shareMinor ? 'PAID' : outstanding, paidDate: item.otherPaidDate, paidMinor: item.otherPaidMinor },
+            {
+              label: 'Mi parte', amountMinor: item.shareMinor,
+              status: cancelled ? 'CANCELLED' : item.otherPaidDate && item.otherPaidMinor === item.shareMinor ? 'PAID' : outstanding,
+              paidDate: item.otherPaidDate, paidMinor: item.otherPaidMinor,
+              reservation: item.reservation && { ...item.reservation, accountName: accounts.find(account => account.id === item.reservation?.accountId)?.name },
+            },
             { label: item.senderName, amountMinor: item.totalMinor - item.shareMinor, status: item.ownerStatus === 'PENDING' ? outstanding : item.ownerStatus, paidDate: item.ownerPaidDate, paidMinor: item.ownerPaidMinor },
           ]}
           actions={!cancelled && <>
             {item.otherLedgerPaidMinor < item.shareMinor && <button className="button neutral" onClick={() => setPaymentStatus(item)}>
               Registrar mi pago<span className="sr-only"> de {item.name}</span>
+            </button>}
+            {(item.reservation || (item.otherPaidMinor ?? 0) < item.shareMinor) && <button className="button neutral" onClick={() => setReservation(item)}>
+              {item.reservation ? 'Editar reserva' : 'Reservar plata'}<span className="sr-only"> de {item.name}</span>
             </button>}
             {item.otherLedgerPaidMinor > 0 && <button className="button neutral" onClick={() => setHistory(item)}>
               Editar mis pagos<span className="sr-only"> de {item.name}</span>
@@ -132,6 +142,10 @@ export function SharedPlanningPanel({ today, revision, accounts, categories, ref
       path={'/planning/shared/' + paymentStatus.id + '/pay'} today={today} accounts={accounts} categories={categories}
       unrecorded={Math.max(0, (paymentStatus.otherPaidMinor ?? 0) - paymentStatus.otherLedgerPaidMinor)}
       close={() => setPaymentStatus(undefined)} done={() => { setPaymentStatus(undefined); reload(); refreshSummary(); }} />}
+    {reservation && <ReservePaymentForm name={reservation.name} currency={reservation.currency}
+      pending={reservation.shareMinor - reservation.otherLedgerPaidMinor}
+      reservation={reservation.reservation} path={'/planning/shared/' + reservation.id + '/reservation'}
+      close={() => setReservation(undefined)} done={() => { setReservation(undefined); reload(); refreshSummary(); }} />}
     {feedback && <p className={'notice' + (feedback.error ? ' error' : '')} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
   </section>;
 }

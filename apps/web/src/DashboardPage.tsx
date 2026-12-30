@@ -29,7 +29,8 @@ export function DashboardPage({ user, currency, setCurrency, month, setMonth, ca
         <div className="balance-card">
           <span className="balance-label"><Icon name="wallet" size={19} /> Saldo registrado</span>
           <strong className="balance-amount">{money(data.balance, currency)}</strong>
-          <p>Saldo actual de tus cuentas en {currency}.</p>
+          <p>Reservado <strong>{money(data.reserved, currency)}</strong></p>
+          <p>Disponible para gastar <strong>{money(data.available, currency)}</strong></p>
           <img src="/brand/isotipo.svg" alt="" />
         </div>
       ) : <Notice error={resource?.error} retry={refresh} />}

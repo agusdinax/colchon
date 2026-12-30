@@ -12,6 +12,7 @@ interface PaymentPart {
   amountMinor?: number;
   paidDate?: string;
   paidMinor?: number;
+  reservation?: { amountMinor: number; accountName?: string };
 }
 
 export function PlannedPaymentCard({ id, highlighted, name, description, currency, dueDate, totalMinor, parts, details, actions }: {
@@ -48,6 +49,11 @@ export function PlannedPaymentCard({ id, highlighted, name, description, currenc
             ? <small>Pagado {money(part.paidMinor, currency)} · Falta {money(part.amountMinor - part.paidMinor, currency)}</small>
             : null}
         </div>
+        {part.reservation && <div className="payment-reservation">
+          <small>Reservado {money(part.reservation.amountMinor, currency)}{part.reservation.accountName && ' en ' + part.reservation.accountName}</small>
+          {!part.paidMinor && <small>Falta pagar {money(part.amountMinor ?? totalMinor, currency)}</small>}
+          <small>Falta separar {money(Math.max(0, (part.amountMinor ?? totalMinor) - (part.paidMinor ?? 0) - part.reservation.amountMinor), currency)}</small>
+        </div>}
       </div>)}
     </div>
     {actions && <div className="planned-actions payment-card-actions">{actions}</div>}

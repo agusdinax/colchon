@@ -49,6 +49,8 @@ export function Report({ data, plans, shared, categories, month, currency }: {
   const due = payments.reduce((sum, p) => sum + BigInt(p.shareMinor), 0n);
   const paid = payments.reduce((sum, p) => sum + BigInt(Math.min(p.paidMinor, p.shareMinor)), 0n);
   const pending = due - paid;
+  const reservedForMonth = payments.reduce((sum, p) => sum
+    + BigInt(Math.min(p.reservation?.amountMinor ?? 0, Math.max(0, p.shareMinor - p.paidMinor))), 0n);
   const completed = payments.filter(p => p.paidMinor >= p.shareMinor).length;
   const categoryNames = new Map(categories.map(c => [c.id, c.name]));
   return <>
@@ -89,9 +91,11 @@ export function Report({ data, plans, shared, categories, month, currency }: {
           </div>)}
         <div className="report-line"><span>Ingresos menos salidas del mes</span><strong>{format(BigInt(data.income) - expense - plannedPaid)}</strong></div>
         {data.accounts.map(account => <div className="report-line" key={account.id}><span>{account.name}</span><b>{format(account.balance)}</b></div>)}
+        <div className="report-line"><span>Reservado en todos los meses</span><strong>{format(data.reserved)}</strong></div>
+        <div className="report-line"><span>Disponible para gastar</span><strong>{format(data.available)}</strong></div>
         <div className="report-result">
-          <div className="report-line"><span>Saldo tras pagar lo pendiente</span><strong>{format(balance - pending)}</strong></div>
-          <small>Descuenta solo tu parte pendiente de los vencimientos de {monthLabel(month)}.</small>
+          <div className="report-line"><span>Disponible tras pagar lo pendiente del mes</span><strong>{format(BigInt(data.available) - (pending - reservedForMonth))}</strong></div>
+          <small>Descuenta del disponible lo que todavía falta separar para {monthLabel(month)}.</small>
         </div>
       </section>
       <section className="panel report-block report-payments">

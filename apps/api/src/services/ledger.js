@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import mongoose from 'mongoose';
 import { defaultAccountIcon, defaultCategoryIcon } from '../../../../packages/domain/category-icons.js';
-import { FinancialAccount, Category, Transaction } from '../models/index.js';
+import { FinancialAccount, Category, PaymentReservation, Transaction } from '../models/index.js';
 import { ApiError } from '../middleware/errors.js';
 import { audit } from './security.js';
 
@@ -65,6 +65,9 @@ export async function changeMovement({ spaceId, userId }, id, input) {
     const existing = await Transaction.findOne(scoped).session(session);
     if (!existing) throw unavailable();
     if (existing.plannedPaymentId) throw new ApiError(409, 'LINKED_PAYMENT', 'Este movimiento está vinculado a un pago de tu planificación.');
+    if (existing.kind === 'TRANSFER' && await PaymentReservation.exists({ spaceId, transferId: existing._id }).session(session)) {
+      throw new ApiError(409, 'TRANSFER_RESERVED', 'La transferencia está vinculada a una reserva. Desvinculala en Planificar antes de modificarla.');
+    }
     const update = input
       ? {
         ...input, destinationAccountId: input.destinationAccountId ?? null, categoryId: input.categoryId ?? null,
@@ -112,11 +115,27 @@ async function summarizeAccounts(accounts, scope, session, month) {
       else expense += amount;
     }
   }
+  const reservations = await PaymentReservation.aggregate([
+    { $match: { spaceId: scope.spaceId, accountId: { $in: accountIds } } },
+    { $group: { _id: '$accountId', total: { $sum: { $toDecimal: '$amountMinor' } } } },
+  ]).session(session);
+  const reserved = new Map(reservations.map(({ _id, total }) => [String(_id), BigInt(total.toString())]));
+  const totalBalance = [...balances.values()].reduce((sum, value) => sum + value, 0n);
+  const totalReserved = [...reserved.values()].reduce((sum, value) => sum + value, 0n);
   return {
-    balance: [...balances.values()].reduce((sum, value) => sum + value, 0n).toString(),
+    balance: totalBalance.toString(), reserved: totalReserved.toString(), available: (totalBalance - totalReserved).toString(),
     income: income.toString(), expense: expense.toString(), plannedPaid: plannedPaid.toString(),
-    accounts: accounts.map(account => ({ ...accountView(account), balance: balances.get(account.id).toString() })),
+    accounts: accounts.map(account => {
+      const balance = balances.get(account.id);
+      const held = reserved.get(account.id) ?? 0n;
+      return { ...accountView(account), balance: balance.toString(), reserved: held.toString(), available: (balance - held).toString() };
+    }),
   };
+}
+
+export async function availableInAccount(account, session) {
+  const { available } = await summarizeAccounts([account], { spaceId: account.spaceId, deletedAt: null }, session);
+  return BigInt(available);
 }
 
 export async function listAccountBalances(spaceId, limit) {

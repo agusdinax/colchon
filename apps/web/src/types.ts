@@ -23,7 +23,7 @@ export interface Account {
   openingMinor: number;
   icon: AccountIcon;
 }
-export interface AccountBalance extends Account { balance: string }
+export interface AccountBalance extends Account { balance: string; reserved: string; available: string }
 export type CategoryIcon = typeof CATEGORY_ICONS[number];
 export interface Category { id: string; name: string; kind: Kind; icon: CategoryIcon }
 export interface MovementInput {
@@ -38,6 +38,8 @@ export interface MovementInput {
 export interface Movement extends MovementInput { id: string; currency: Currency; plannedPaymentId?: string }
 export interface Dashboard {
   balance: string;
+  reserved: string;
+  available: string;
   income: string;
   expense: string;
   plannedPaid: string;
@@ -51,6 +53,7 @@ export interface MovementPage { items: Movement[]; next: Cursor | null }
 export interface SessionInfo { id: string; createdAt: string; current: boolean }
 
 export type PlanningStatus = 'PENDING' | 'OVERDUE' | 'PAID' | 'CANCELLED';
+export interface PaymentReservation { accountId: string; amountMinor: number; transferId?: string | null }
 export interface PlannedPayment {
   id: string;
   name: string;
@@ -59,6 +62,7 @@ export interface PlannedPayment {
   totalMinor: number;
   shareMinor: number;
   paidMinor: number;
+  reservation?: PaymentReservation;
   shared: boolean;
   splitMode?: 'EQUAL' | 'CUSTOM';
   otherMinor?: number;
@@ -101,6 +105,7 @@ export interface SharedPlanning {
     otherPaidDate?: string;
     otherPaidMinor?: number;
     otherLedgerPaidMinor: number;
+    reservation?: PaymentReservation;
   })[];
 }
 

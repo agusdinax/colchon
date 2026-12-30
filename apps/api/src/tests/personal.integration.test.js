@@ -327,6 +327,16 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const recipientExpense = recipientCategories.find(item => item.kind === 'EXPENSE');
   const recipientPayment = { accountId: recipientAccount.id, date: today, amountMinor: 150000, requestId: randomUUID() };
   const ledgerPath = '/planning/shared/' + inviteToCard.id + '/pay';
+  const recipientSavings = await (await request('/accounts', 'POST', {
+    name: 'Reserva personal', currency: 'ARS', kind: 'BANK', openingMinor: 400000,
+  }, second)).json();
+  const sharedReservePath = '/planning/shared/' + inviteToCard.id + '/reservation';
+  assert.equal((await request(sharedReservePath, 'PUT', { accountId: recipientSavings.id, amountMinor: 350000 }, second)).status, 204);
+  const [sharedReserved] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
+  assert.equal(sharedReserved.reservation.accountId, recipientSavings.id);
+  assert.equal(sharedReserved.reservation.amountMinor, 350000);
+  const ownerPlans = await (await request('/planning/payments?month=' + splitStatement.statementMonth, 'GET', undefined, first)).json();
+  assert.equal(ownerPlans.find(item => item.id === splitCardPayment.id).reservation, undefined);
   assert.equal((await request(ledgerPath, 'POST', recipientPayment, first)).status, 404);
   assert.equal((await request(ledgerPath, 'POST', { ...recipientPayment, accountId: account.id }, second)).status, 404);
   const senderBefore = (await balances(first)).find(item => item.id === account.id).balance;
@@ -337,6 +347,7 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const [receivedAfter] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
   assert.equal(receivedAfter.otherPaidMinor, 150000);
   assert.equal(receivedAfter.otherLedgerPaidMinor, 150000);
+  assert.equal(receivedAfter.reservation.amountMinor, 200000);
   assert.equal((await request('/planning/payments/' + splitCardPayment.id + '/other-payment', 'PATCH', { date: null }, first)).status, 409);
   const receiptsPath = '/planning/shared/' + inviteToCard.id + '/receipts';
   const [recipientReceipt] = await (await request(receiptsPath, 'GET', undefined, second)).json();
@@ -357,6 +368,8 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal((await balances(second))[0].balance, (BigInt(recipientAccount.balance) - 100000n).toString());
   const [correctedShared] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
   assert.equal(correctedShared.otherPaidMinor, 100000);
+  assert.equal((await request(sharedReservePath, 'DELETE', undefined, second)).status, 204);
+  assert.equal((await balances(second)).find(item => item.id === recipientSavings.id).reserved, '0');
 
 
 
@@ -425,6 +438,56 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal((await request(transferPath, 'DELETE', undefined, first)).status, 204);
   assert.equal(await accountBalance(bank.id), bankBeforeTransfer);
   assert.equal(await accountBalance(replacement.id), 400n);
+
+  const reserveSource = await (await request('/accounts', 'POST', { ...destination, name: 'Galicia', openingMinor: 10000000 }, first)).json();
+  const reserveAccount = await (await request('/accounts', 'POST', { ...destination, name: 'Ahorros para pagos', openingMinor: 0 }, first)).json();
+  const savingsTransfer = await (await request('/transactions', 'POST', {
+    ...transferDraft, requestId: randomUUID(), accountId: reserveSource.id, destinationAccountId: reserveAccount.id, amountMinor: 3000000,
+  }, first)).json();
+  const reservable = await (await request('/planning/payments', 'POST', {
+    ...plan, name: 'Reserva para alquiler', totalMinor: 6000000,
+  }, first)).json();
+  const reservablePath = '/planning/payments/' + reservable.id;
+  const reservationPath = reservablePath + '/reservation';
+  const reserve = { accountId: reserveAccount.id, amountMinor: 3000000, transferId: savingsTransfer.id };
+  const readAvailable = async () => (await balances(first)).find(item => item.id === reserveAccount.id);
+  const readPlan = async () => (await (await request('/planning/payments?month=' + month, 'GET', undefined, first)).json()).find(item => item.id === reservable.id);
+  assert.equal((await request(reservationPath, 'PUT', reserve, second)).status, 404);
+  assert.equal((await request(reservationPath, 'PUT', { ...reserve, accountId: recipientAccount.id }, first)).status, 400);
+  assert.equal((await request(reservationPath, 'PUT', { ...reserve, amountMinor: 3000001 }, first)).status, 400);
+  assert.equal((await request(reservationPath, 'PUT', { ...reserve, accountId: reserveSource.id }, first)).status, 400);
+  assert.equal((await request(reservationPath, 'PUT', reserve, first)).status, 204);
+  assert.deepEqual((await readPlan()).reservation, reserve);
+  assert.equal((await readPlan()).paidMinor, 0);
+  assert.equal((await readAvailable()).balance, '3000000');
+  assert.equal((await readAvailable()).available, '0');
+  assert.equal((await readAvailable()).reserved, '3000000');
+  assert.equal((await request('/transactions/' + savingsTransfer.id, 'DELETE', undefined, first)).status, 409);
+  assert.equal((await request('/accounts/' + reserveAccount.id + '?moveTo=' + bank.id, 'DELETE', undefined, first)).status, 409);
+  const alternative = await (await request('/planning/payments', 'POST', {
+    ...plan, name: 'Otro vencimiento', totalMinor: 1000000,
+  }, first)).json();
+  const alternativePath = '/planning/payments/' + alternative.id;
+  assert.equal((await request(alternativePath + '/reservation', 'PUT', { accountId: reserveAccount.id, amountMinor: 100000 }, first)).status, 409);
+  assert.equal((await request(alternativePath + '/reservation', 'PUT', { accountId: reserveSource.id, amountMinor: 100000 }, first)).status, 204);
+  assert.equal((await request(alternativePath, 'DELETE', undefined, first)).status, 204);
+  assert.equal((await balances(first)).find(item => item.id === reserveSource.id).reserved, '0');
+
+  const firstPart = { ...actual, accountId: reserveAccount.id, amountMinor: 1000000, requestId: randomUUID() };
+  assert.equal((await request(reservablePath + '/pay', 'POST', firstPart, first)).status, 200);
+  assert.equal((await request(reservablePath + '/pay', 'POST', firstPart, first)).status, 200);
+  assert.equal((await readPlan()).reservation.amountMinor, 2000000);
+  assert.equal((await readAvailable()).balance, '2000000');
+  assert.equal((await readAvailable()).available, '0');
+  const [reserveReceipt] = await (await request(reservablePath + '/receipts', 'GET', undefined, first)).json();
+  assert.equal((await request(reservablePath + '/receipts/' + reserveReceipt.id, 'PATCH', {
+    ...actual, accountId: reserveAccount.id, amountMinor: 1500000,
+  }, first)).status, 204);
+  assert.equal((await readPlan()).reservation.amountMinor, 1500000);
+  assert.equal((await request(reservablePath + '/pay', 'POST', { ...firstPart, amountMinor: 1500000, requestId: randomUUID() }, first)).status, 200);
+  assert.equal((await readPlan()).reservation, undefined);
+  assert.equal((await readAvailable()).balance, '0');
+  assert.equal((await readAvailable()).available, '0');
 
   const login = await request('/auth/login', 'POST', { email: firstUser.email, password }, first);
   assert.equal(login.status, 200);

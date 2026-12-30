@@ -1,5 +1,5 @@
 import mongoose from 'mongoose';
-import { PlannedPayment, PlanningShare } from '../models/index.js';
+import { PaymentReservation, PlannedPayment, PlanningShare } from '../models/index.js';
 import { ApiError } from '../middleware/errors.js';
 import { MONTHLY_PAYMENT_LIMIT, paymentsInMonth } from './planning.js';
 import { audit } from './security.js';
@@ -13,6 +13,7 @@ export async function revokeShare({ spaceId, userId }, paymentId) {
     if (!share) throw unavailable();
     // Serialize access removal with status updates made through the invitation.
     await PlannedPayment.updateOne({ _id: paymentId, spaceId }, { $inc: { sharingRevision: 1 } }, { session });
+    await PaymentReservation.deleteOne({ shareId: share._id }).session(session);
     await audit(session, userId, spaceId, 'planning:revoke_share', share.id);
   });
 }
@@ -84,6 +85,10 @@ export async function getSharedPlanning(recipientId, month) {
         { $match: { state: 'ACCEPTED', ...(month ? { 'payment.dueDate': paymentsInMonth(month).dueDate } : {}) } },
         { $sort: { 'payment.dueDate': 1, _id: 1 } },
         { $limit: MONTHLY_PAYMENT_LIMIT },
+        { $lookup: {
+          from: PaymentReservation.collection.name, localField: '_id', foreignField: 'shareId', as: 'reservations',
+        } },
+        { $set: { reservation: { $first: '$reservations' } } },
         { $project: {
           ...projection,
           description: { $ifNull: ['$payment.description', ''] },
@@ -97,6 +102,11 @@ export async function getSharedPlanning(recipientId, month) {
           ] }] },
           otherPaidDate: '$payment.otherPaidDate',
           otherLedgerPaidMinor: { $ifNull: ['$payment.otherLedgerPaidMinor', 0] },
+          reservation: {
+            $cond: [{ $gt: ['$reservation.amountMinor', 0] }, {
+              accountId: '$reservation.accountId', amountMinor: '$reservation.amountMinor', transferId: '$reservation.transferId',
+            }, '$$REMOVE'],
+          },
         } },
       ],
     } },

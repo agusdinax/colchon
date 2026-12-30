@@ -42,7 +42,7 @@ export const Category = model('Category', {
 export const Transaction = model('Transaction', {
   spaceId: ref, authorId: ref, accountId: ref, destinationAccountId: objectId, categoryId: objectId, kind: String,
   currency: String, amountMinor: Number, date: String, description: String,
-  requestId: { type: String, required: true }, requestFingerprint: String, plannedPaymentId: objectId, deletedAt: Date,
+  requestId: { type: String, required: true }, requestFingerprint: String, plannedPaymentId: objectId, reservationRevision: Number, deletedAt: Date,
 }, [
   [{ spaceId: 1, requestId: 1 }, { unique: true }],
   [{ spaceId: 1, deletedAt: 1, date: -1, _id: -1 }],
@@ -74,8 +74,18 @@ export const PlanningShare = model('PlanningShare', {
   state: { type: String, enum: ['INVITED', 'ACCEPTED', 'DECLINED'], required: true },
 }, [[{ recipientId: 1, state: 1, createdAt: -1 }]]);
 
+export const PaymentReservation = model('PaymentReservation', {
+  spaceId: ref, paymentId: ref, accountId: ref, shareId: objectId, transferId: objectId,
+  amountMinor: { type: Number, required: true },
+}, [
+  [{ spaceId: 1, paymentId: 1 }, { unique: true }],
+  [{ spaceId: 1, accountId: 1 }],
+  [{ spaceId: 1, transferId: 1 }],
+  [{ shareId: 1 }, { sparse: true }],
+]);
+
 export const AuditLog = model('AuditLog', {
   actorId: ref, spaceId: ref, action: String, targetId: ref
 }, [[{ spaceId: 1, createdAt: -1 }]]);
 
-export const models = [User, Session, FinancialSpace, FinancialAccount, Category, Transaction, CreditCard, PlannedPayment, PlanningShare, AuditLog];
+export const models = [User, Session, FinancialSpace, FinancialAccount, Category, Transaction, CreditCard, PlannedPayment, PlanningShare, PaymentReservation, AuditLog];
