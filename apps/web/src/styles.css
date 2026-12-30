@@ -133,6 +133,7 @@ input[readonly] { background: var(--hover); }
 .balance-amount { display: block; margin-block: 7px; font-size: clamp(34px, 4vw, 52px); letter-spacing: -.055em; overflow-wrap: anywhere; max-width: 83%; }
 .balance-card p { max-width: 73%; font-size: 12px; color: var(--brand-cream); }
 .stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.stats-grid .planned-stat { grid-column: 1 / -1; }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 19px; box-shadow: var(--shadow); }
 .stat { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 15px; gap: 7px; }
 .stat > span:nth-child(2) { color: var(--muted); font-size: 12px; }

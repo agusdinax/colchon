@@ -10,11 +10,13 @@ import type { Account, AccountBalance, Category, Currency, Cursor, Kind, Movemen
 export function MovementsPage({ categories, accounts, edit, add, revision, currentMonth }: {
   categories: Category[]; accounts: Account[]; edit: (item: Movement) => void; add: () => void; revision: number; currentMonth: string;
 }) {
-  const [kind, setKind] = useState<Kind | ''>('');
+  const [kind, setKind] = useState<Kind | 'PLANNED' | ''>('');
   const [currency, setCurrency] = useState<Currency | ''>('');
   const [month, setMonth] = useState(currentMonth);
   const params = new URLSearchParams();
-  if (kind) params.set('kind', kind);
+  if (kind === 'PLANNED') params.set('planned', 'true');
+  else if (kind) params.set('kind', kind);
+  if (kind === 'EXPENSE') params.set('planned', 'false');
   if (currency) params.set('currency', currency);
   if (month) params.set('month', month);
   const key = params.toString();
@@ -31,8 +33,9 @@ export function MovementsPage({ categories, accounts, edit, add, revision, curre
     </header>
     <section className="panel tile-panel">
       <div className="filters list-filters movement-list-filters">
-        <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as Kind | '')}>
-          <option value="">Todos</option><option value="INCOME">Ingresos</option><option value="EXPENSE">Gastos</option>
+        <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
+          <option value="">Todos</option><option value="INCOME">Ingresos</option><option value="EXPENSE">Gastos generales</option>
+          <option value="PLANNED">Pagos planificados</option>
         </select></label>
         <label>Moneda<select value={currency} onChange={event => setCurrency(event.target.value as Currency | '')}>
           <option value="">Todas</option><CurrencyOptions />

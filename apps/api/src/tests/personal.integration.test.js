@@ -187,6 +187,14 @@ test('personal ledger performs real writes, isolates private data and revokes se
 
   const beforePayment = await (await request('/transactions?month=' + month, 'GET', undefined, first)).json();
   assert.ok(beforePayment.items.every(item => item.description !== plan.name));
+  const manualExpense = await request('/transactions', 'POST', {
+    ...draft, requestId: randomUUID(), date: today,
+  }, first);
+  assert.equal(manualExpense.status, 201);
+  const manual = await manualExpense.json();
+  const dashboardPath = '/dashboard?month=' + month + '&currency=ARS';
+  const beforePaying = await (await request(dashboardPath, 'GET', undefined, first)).json();
+  assert.equal(beforePaying.plannedPaid, '0');
   const actual = { accountId: account.id, categoryId: expense.id, date: today };
   assert.equal((await request(planPath + '/pay', 'POST', actual, second)).status, 404);
   const wrongCurrency = await request('/planning/payments', 'POST', { ...plan, currency: 'USD' }, first);
@@ -199,6 +207,16 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const linked = afterPayment.items.filter(item => item.plannedPaymentId === planned.id);
   assert.equal(linked.length, 1);
   assert.equal(linked[0].amountMinor, 42500001);
+  const afterPaying = await (await request(dashboardPath, 'GET', undefined, first)).json();
+  assert.equal(afterPaying.plannedPaid, '42500001');
+  assert.equal(afterPaying.expense, '1250000');
+  assert.equal(afterPaying.balance, (BigInt(beforePaying.balance) - 42500001n).toString());
+  assert.deepEqual(afterPaying.expensesByCategory, [{ categoryId: expense.id, amount: '1250000', count: 1 }]);
+  const categoryPath = '/transactions?month=' + month + '&kind=EXPENSE&categoryId=' + expense.id;
+  const generalItems = await (await request(categoryPath + '&planned=false', 'GET', undefined, first)).json();
+  const plannedItems = await (await request(categoryPath + '&planned=true', 'GET', undefined, first)).json();
+  assert.deepEqual(generalItems.items.map(item => item.id), [manual.id]);
+  assert.deepEqual(plannedItems.items, linked);
   assert.equal((await request('/transactions/' + linked[0].id, 'DELETE', undefined, first)).status, 409);
   assert.equal(await AuditLog.countDocuments({ action: 'planning:mark_paid' }), 1);
   assert.equal((await request(otherPartPath, 'PATCH', { date: today }, first)).status, 204);

@@ -38,7 +38,9 @@ export function Report({ data, plans, shared, categories, month, currency }: {
 }) {
   const format = (value: bigint | string | number) => money(String(value), currency);
   const expense = BigInt(data.expense);
+  const plannedPaid = BigInt(data.plannedPaid);
   const balance = BigInt(data.balance);
+  const walletTotal = expense + plannedPaid + (balance < 0n ? -balance : balance);
   const payments = [
     ...plans.filter(p => p.currency === currency && p.status !== 'CANCELLED'),
     ...shared.accepted.filter(p => p.currency === currency && p.ownerStatus !== 'CANCELLED')
@@ -53,8 +55,8 @@ export function Report({ data, plans, shared, categories, month, currency }: {
     <section className="planning-summary" aria-label="Movimientos del mes y saldo actual">
       <article className="panel stat"><span className="tile lime"><Icon name="wallet" /></span><span>Saldo actual</span><strong>{format(balance)}</strong></article>
       <article className="panel stat"><span className="tile lavender"><Icon name="salary" /></span><span>Ingresos del mes</span><strong>{format(data.income)}</strong></article>
-      <article className="panel stat"><span className="tile lavender"><Icon name="cart" /></span><span>Gastado en el mes</span><strong>{format(expense)}</strong></article>
-      <article className="panel stat"><span className="tile lime"><Icon name="report" /></span><span>Ingresos menos gastos</span><strong>{format(BigInt(data.income) - expense)}</strong></article>
+      <article className="panel stat"><span className="tile lavender"><Icon name="cart" /></span><span>Gastos generales</span><strong>{format(expense)}</strong></article>
+      <article className="panel stat"><span className="tile lavender"><Icon name="calendar" /></span><span>Pagos planificados</span><strong>{format(plannedPaid)}</strong></article>
     </section>
     <div className="report-grid">
       {(['INCOME', 'EXPENSE'] as const).map(kind => {
@@ -62,26 +64,29 @@ export function Report({ data, plans, shared, categories, month, currency }: {
         const rows = income ? data.incomeByCategory : data.expensesByCategory;
         const label = income ? 'ingreso' : 'gasto';
         return <section className="panel report-block" key={kind}>
-          <h2>{income ? 'Ingresos' : 'Gastos'} por categoría</h2>
+          <h2>{income ? 'Ingresos' : 'Gastos generales'} por categoría</h2>
           {rows.length ? <small>Abrí una categoría para ver sus movimientos.</small> : <p>Sin {label}s registrados en este mes.</p>}
           {rows.map(row => {
             const share = percent(BigInt(row.amount), income ? BigInt(data.income) : expense);
             const name = categoryNames.get(row.categoryId) ?? 'Sin categoría';
+            const query = new URLSearchParams({ month, currency, kind, categoryId: row.categoryId });
+            if (!income) query.set('planned', 'false');
             return <CategoryDetail key={row.categoryId} name={name} accounts={data.accounts}
-              query={new URLSearchParams({ month, currency, kind, categoryId: row.categoryId }).toString()}
+              query={query.toString()}
               kind={kind} amount={format(row.amount)} share={share} count={row.count} />;
           })}
         </section>;
       })}
       <section className="panel report-block report-payments">
-        <h2>Gastos y billetera</h2>
-        <small>El saldo actual ya incluye los gastos registrados de todos los meses.</small>
-        {([['Gastado en el mes', expense], ['Saldo actual', balance]] as const).map(([label, value]) =>
+        <h2>Salidas y billetera</h2>
+        <small>El saldo actual refleja todos los movimientos registrados.</small>
+        {([['Gastos generales', expense], ['Pagos planificados', plannedPaid], ['Saldo actual', balance]] as const).map(([label, value]) =>
           <div key={label}>
             <div className="report-line"><span>{label}</span><strong>{format(value)}</strong></div>
             <div className="report-track"><div className={value < 0n ? 'negative' : label === 'Saldo actual' ? 'available' : ''}
-              style={{ width: percent(value < 0n ? -value : value, expense + (balance < 0n ? -balance : balance)) + '%' }} /></div>
+              style={{ width: percent(value < 0n ? -value : value, walletTotal) + '%' }} /></div>
           </div>)}
+        <div className="report-line"><span>Ingresos menos salidas del mes</span><strong>{format(BigInt(data.income) - expense - plannedPaid)}</strong></div>
         {data.accounts.map(account => <div className="report-line" key={account.id}><span>{account.name}</span><b>{format(account.balance)}</b></div>)}
         <div className="report-result">
           <div className="report-line"><span>Saldo tras pagar lo pendiente</span><strong>{format(balance - pending)}</strong></div>
@@ -90,7 +95,7 @@ export function Report({ data, plans, shared, categories, month, currency }: {
       </section>
       <section className="panel report-block report-payments">
         <div className="report-line"><h2>Mis pagos planificados</h2><Link className="button neutral" to={'/planificar?mes=' + month + '&moneda=' + currency}>Ver planificación</Link></div>
-        <small>Por fecha de vencimiento. Los pagos registrados en Movimientos ya están incluidos en los gastos.</small>
+        <small>Vencimientos del mes. El total de pagos planificados del resumen usa la fecha en que pagaste.</small>
         {payments.length === 0 ? <p>Sin vencimientos para este mes.</p> : <>
           <div>
             <div className="report-line"><b>Ya pagué {format(paid)}</b><b>Me falta pagar {format(pending)}</b></div>

@@ -65,7 +65,10 @@ export async function changeMovement({ spaceId, userId }, id, input) {
 }
 
 async function summarizeAccounts(accounts, scope, session, month) {
-  const monthGroup = month ? { inMonth: { $eq: [{ $substrBytes: ['$date', 0, 7] }, month] } } : {};
+  const monthGroup = month ? {
+    inMonth: { $eq: [{ $substrBytes: ['$date', 0, 7] }, month] },
+    planned: { $ne: [{ $ifNull: ['$plannedPaymentId', null] }, null] },
+  } : {};
   const grouped = await Transaction.aggregate([
     { $match: { ...scope, accountId: { $in: accounts.map(account => account._id) } } },
     { $group: {
@@ -76,7 +79,8 @@ async function summarizeAccounts(accounts, scope, session, month) {
   const balances = new Map(accounts.map(account => [account.id, BigInt(account.openingMinor)]));
   let income = 0n;
   let expense = 0n;
-  for (const { _id: { accountId, kind, inMonth }, total } of grouped) {
+  let plannedPaid = 0n;
+  for (const { _id: { accountId, kind, inMonth, planned }, total } of grouped) {
     const amount = BigInt(total.toString());
     const id = String(accountId);
     if (kind === 'INCOME') {
@@ -84,12 +88,15 @@ async function summarizeAccounts(accounts, scope, session, month) {
       if (inMonth) income += amount;
     } else {
       balances.set(id, balances.get(id) - amount);
-      if (inMonth) expense += amount;
+      if (inMonth) {
+        if (planned) plannedPaid += amount;
+        else expense += amount;
+      }
     }
   }
   return {
     balance: [...balances.values()].reduce((sum, value) => sum + value, 0n).toString(),
-    income: income.toString(), expense: expense.toString(),
+    income: income.toString(), expense: expense.toString(), plannedPaid: plannedPaid.toString(),
     accounts: accounts.map(account => ({ ...accountView(account), balance: balances.get(account.id).toString() })),
   };
 }
@@ -110,7 +117,7 @@ export async function dashboard(spaceId, currency, month) {
     const recent = await Transaction.find({ ...scoped, date: { $regex: '^' + month + '-' } })
       .sort({ date: -1, _id: -1 }).limit(5).session(session);
     const groups = await Transaction.aggregate([
-      { $match: { ...scoped, date: { $regex: '^' + month + '-' } } },
+      { $match: { ...scoped, date: { $regex: '^' + month + '-' }, plannedPaymentId: null } },
       { $group: { _id: { kind: '$kind', categoryId: '$categoryId' }, amount: { $sum: { $toDecimal: '$amountMinor' } }, count: { $sum: 1 } } },
       { $sort: { amount: -1, _id: 1 } },
       { $project: { _id: 0, categoryId: { $toString: '$_id.categoryId' }, kind: '$_id.kind', amount: { $toString: '$amount' }, count: 1 } },

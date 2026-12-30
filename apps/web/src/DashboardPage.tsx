@@ -50,7 +50,8 @@ export function DashboardPage({ user, currency, setCurrency, month, setMonth, ca
         <div className="side-stack">
           <div className="stats-grid">
             <article className="panel stat"><span className="tile lime"><Icon name="down" /></span><span>Ingresos del mes</span><strong>{money(data.income, currency)}</strong></article>
-            <article className="panel stat"><span className="tile lavender"><Icon name="up" /></span><span>Gastos del mes</span><strong>{money(data.expense, currency)}</strong></article>
+            <article className="panel stat"><span className="tile lavender"><Icon name="up" /></span><span>Gastos generales</span><strong>{money(data.expense, currency)}</strong></article>
+            <article className="panel stat planned-stat"><span className="tile lavender"><Icon name="calendar" /></span><span>Pagos planificados</span><strong>{money(data.plannedPaid, currency)}</strong></article>
           </div>
           <PlanningNotices revision={revision} retry={refresh} />
           <div className="panel tile-panel">

@@ -62,6 +62,18 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await nav.getByRole('link', { name: 'Inicio' }).click();
   await expect(alerts.getByText('No tenés vencimientos para recordar hoy.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Ver pago Alquiler' })).toHaveCount(2);
+  await expect(page.getByRole('article').filter({ hasText: 'Gastos generales' }).locator('strong')).toHaveText('$0');
+  await expect(page.getByRole('article').filter({ hasText: 'Pagos planificados' }).locator('strong')).toHaveText('$425.000');
+
+  await page.getByRole('link', { name: 'Ver reporte' }).click();
+  await expect(page.getByRole('article').filter({ hasText: 'Pagos planificados' }).locator('strong')).toHaveText('$425.000');
+  await expect(page.getByText('Sin gastos registrados en este mes.')).toBeVisible();
+
+  await nav.getByRole('link', { name: 'Movimientos' }).click();
+  await page.getByLabel('Tipo').selectOption({ label: 'Gastos generales' });
+  await expect(page.getByText('No hay movimientos', { exact: true })).toBeVisible();
+  await page.getByLabel('Tipo').selectOption({ label: 'Pagos planificados' });
+  await expect(page.getByRole('button', { name: 'Ver pago Alquiler' })).toHaveCount(2);
 
   await nav.getByRole('link', { name: 'Planificar' }).click();
   await page.getByRole('button', { name: 'Planificar gasto' }).click();

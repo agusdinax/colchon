@@ -102,11 +102,13 @@ export function ledgerRoutes(sessions) {
   router.get('/transactions', async (req, res) => {
     const query = validate(z.strictObject({
       currency: CURRENCY.optional(), month: MONTH.optional(), kind: KIND.optional(),
+      planned: z.enum(['true', 'false']).optional(),
       accountId: ID.optional(), categoryId: ID.optional(),
       beforeId: ID.optional(), beforeDate: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).optional(),
     }).refine(value => Boolean(value.beforeId) === Boolean(value.beforeDate)), req.query);
     const filter = { spaceId: req.space.id, deletedAt: null };
     for (const key of ['currency', 'kind', 'accountId', 'categoryId']) if (query[key]) filter[key] = query[key];
+    if (query.planned) filter.plannedPaymentId = query.planned === 'true' ? { $ne: null } : null;
     if (query.month) filter.date = { $regex: '^' + query.month + '-' };
     if (query.beforeId) {
       filter.$or = [{ date: { $lt: query.beforeDate } }, { date: query.beforeDate, _id: { $lt: query.beforeId } }];

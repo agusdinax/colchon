@@ -84,16 +84,17 @@ export function MovementList({ items, categories, accounts, onEdit }: {
     {items.map(item => {
       const income = item.kind === 'INCOME';
       const selected = categories.find(entry => entry.id === item.categoryId);
-      const category = selected?.name ?? (income ? 'Ingreso' : 'Gasto');
+      const planned = Boolean(item.plannedPaymentId);
+      const category = selected?.name ?? (income ? 'Ingreso' : planned ? 'Pago planificado' : 'Gasto');
       const account = accountsById.get(item.accountId);
       const accountLabel = listId + '-account-' + item.id;
       return <li key={item.id}><button onClick={() => onEdit(item)}
-        aria-label={(item.plannedPaymentId ? 'Ver pago ' : 'Editar ') + (item.description || category)}
+        aria-label={(planned ? 'Ver pago ' : 'Editar ') + (item.description || category)}
         aria-describedby={account ? accountLabel : undefined}>
         <span className={'tile ' + (income ? 'lime' : 'lavender')}><Icon name={selected?.icon ?? (income ? 'down' : 'up')} size={18} /></span>
         <span className="movement-label">
           <strong>{item.description || category}</strong>
-          <small>{category} · {shortDate(item.date)}</small>
+          <small>{planned && selected && 'Pago planificado · '}{category} · {shortDate(item.date)}</small>
           {account && <small className="movement-account" id={accountLabel}>
             <Icon name={account.icon} size={14} /><span>{income ? 'Ingresó en ' : 'Desde '}{account.name}</span>
           </small>}
