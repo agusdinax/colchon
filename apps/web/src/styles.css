@@ -327,6 +327,7 @@ textarea { resize: vertical; }
 .payment-part-state { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 3px 5px; }
 .payment-part-state time { color: var(--muted); font-size: 11px; }
 .payment-reservation { display: flex; flex-wrap: wrap; gap: 3px 12px; color: var(--muted); }
+.reservation-balances { display: grid; gap: 4px; }
 .payment-card-actions { gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; }
 .payment-card-actions .button { padding-inline: 11px; font-size: 12px; }
 .payment-card-tools { display: flex; gap: 2px; margin-left: auto; }

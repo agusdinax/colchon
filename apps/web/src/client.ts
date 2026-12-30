@@ -3,7 +3,7 @@ import { CURRENCY_SCALE } from '../../../packages/domain/money.js';
 import type { Currency } from './types';
 
 export class RequestError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 
 export async function api<T>(path: string, options: { method?: string; data?: unknown; signal?: AbortSignal } = {}): Promise<T> {
@@ -12,7 +12,7 @@ export async function api<T>(path: string, options: { method?: string; data?: un
   const response = await fetch('/api' + path, { method, headers: headers as HeadersInit, signal, body: data === undefined ? undefined : JSON.stringify(data) });
   if (!response.ok) {
     const detail = await response.json().catch(() => null);
-    throw new RequestError(response.status, detail?.message ?? 'No se pudo completar la solicitud.');
+    throw new RequestError(response.status, detail?.message ?? 'No se pudo completar la solicitud.', detail?.code);
   }
   if (response.status === 204) return undefined as T;
   return response.json();

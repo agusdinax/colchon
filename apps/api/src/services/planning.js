@@ -1,6 +1,7 @@
 import { invite } from './planning-invitations.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
+import { reservationCapacity } from '../../../../packages/domain/money.js';
 import { FinancialAccount, FinancialSpace, PaymentReservation, PlannedPayment, PlanningShare, Transaction } from '../models/index.js';
 import { ApiError } from '../middleware/errors.js';
 import { audit } from './security.js';
@@ -194,9 +195,9 @@ export async function changePaymentReservation(context, id, input, asRecipient =
       if (!account || account.currency !== record.currency) {
         throw new ApiError(400, 'INVALID_RESERVATION_ACCOUNT', 'Elegí una cuenta propia en la moneda del gasto.');
       }
-      const increase = amountMinor - (current?.accountId.toString() === accountId ? current.amountMinor : 0);
-      if (increase > 0 && BigInt(increase) > await availableInAccount(account, session)) {
-        throw new ApiError(409, 'INSUFFICIENT_AVAILABLE', 'El importe supera el saldo disponible de esa cuenta.');
+      const alreadyReserved = current?.accountId.toString() === accountId ? current.amountMinor : 0;
+      if (amountMinor > alreadyReserved && BigInt(amountMinor) > reservationCapacity(await availableInAccount(account, session), alreadyReserved)) {
+        throw new ApiError(409, 'INSUFFICIENT_AVAILABLE', 'El importe supera lo que queda libre para reservar en esa cuenta.');
       }
       if (transferId) {
         const transfer = await Transaction.findOneAndUpdate(

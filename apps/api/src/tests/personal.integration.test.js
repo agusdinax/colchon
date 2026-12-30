@@ -478,7 +478,9 @@ test('personal ledger performs real writes, isolates private data and revokes se
     ...plan, name: 'Otro vencimiento', totalMinor: 1000000,
   }, first)).json();
   const alternativePath = '/planning/payments/' + alternative.id;
-  assert.equal((await request(alternativePath + '/reservation', 'PUT', { accountId: reserveAccount.id, amountMinor: 100000 }, first)).status, 409);
+  const alreadyAssigned = await request(alternativePath + '/reservation', 'PUT', { accountId: reserveAccount.id, amountMinor: 100000 }, first);
+  assert.equal(alreadyAssigned.status, 409);
+  assert.equal((await alreadyAssigned.json()).code, 'INSUFFICIENT_AVAILABLE');
   assert.equal((await request(alternativePath + '/reservation', 'PUT', { accountId: reserveSource.id, amountMinor: 100000 }, first)).status, 204);
   assert.equal((await request(alternativePath, 'DELETE', undefined, first)).status, 204);
   assert.equal((await balances(first)).find(item => item.id === reserveSource.id).reserved, '0');

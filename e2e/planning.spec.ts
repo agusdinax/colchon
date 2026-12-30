@@ -29,6 +29,20 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await page.getByRole('button', { name: 'Guardar gasto planificado' }).click();
   await expect(page.getByRole('group', { name: 'Alex' }).getByText('$425.000', { exact: true })).toBeVisible();
 
+  await page.getByRole('button', { name: 'Reservar plata de Alquiler' }).click();
+  const reserveDialog = page.getByRole('dialog');
+  await expect(reserveDialog.getByLabel('Cuenta', { exact: true }).locator('option:checked')).toHaveText('Ahorros');
+  await expect(reserveDialog.getByLabel('Importe a reservar')).toHaveValue('300000,00');
+  await reserveDialog.getByLabel('Cuenta', { exact: true }).selectOption({ label: 'Efectivo' });
+  await expect(reserveDialog.getByText('Saldo registrado $125.000')).toBeVisible();
+  await expect(reserveDialog.getByLabel('Importe a reservar')).toHaveValue('125000,00');
+  await reserveDialog.getByLabel('Importe a reservar').fill('150000');
+  await reserveDialog.getByRole('button', { name: 'Guardar reserva' }).click();
+  await expect(reserveDialog.getByRole('alert')).toHaveText('Para este pago podés reservar hasta $125.000 en Efectivo.');
+  await reserveDialog.getByRole('button', { name: 'Usar $125.000' }).click();
+  await expect(reserveDialog.getByLabel('Importe a reservar')).toHaveValue('125000,00');
+  await reserveDialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+
   await nav.getByRole('link', { name: 'Inicio' }).click();
   const alerts = page.locator('.planning-notices');
   await expect(alerts.getByRole('link', { name: /Alquiler/ })).toBeVisible();
@@ -57,6 +71,8 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await page.getByRole('button', { name: 'Editar Alquiler', exact: true }).click();
   await page.getByRole('button', { name: 'Guardar y editar reserva' }).click();
   await expect(page.getByLabel('Importe a reservar')).toHaveValue('120000,00');
+  await expect(page.getByText('Ya reservado en esta cuenta $120.000')).toBeVisible();
+  await expect(page.getByText('Disponible para este pago $425.000')).toBeVisible();
   await page.getByLabel('Importe a reservar').fill('125000');
   await page.getByRole('button', { name: 'Guardar reserva' }).click();
   await expect(page.getByText('Reservado $125.000 en Ahorros', { exact: true })).toBeVisible();

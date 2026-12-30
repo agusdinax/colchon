@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { parseMinor } from '../../../packages/domain/money.js';
-import { api, message, minorInput, money, shortDate, useResource } from './client';
+import { parseMinor, reservationCapacity } from '../../../packages/domain/money.js';
+import { api, message, minorInput, money, RequestError, shortDate, useResource } from './client';
 import { Modal, Notice } from './ui';
 import type { AccountBalance, Currency, MovementPage, PaymentReservation } from './types';
 
@@ -13,24 +13,41 @@ export function ReservePaymentForm({ name, currency, pending, reservation, path,
   const resource = useResource<AccountBalance[]>('/accounts/balances', revision);
   const accounts = resource?.data?.filter(account => account.currency === currency);
   const [accountId, setAccount] = useState(reservation?.accountId ?? '');
-  const account = accounts?.find(item => item.id === accountId) ?? accounts?.[0];
-  const [amount, setAmount] = useState(minorInput(reservation?.amountMinor ?? pending, currency));
+  const account = accounts?.find(item => item.id === accountId) ?? accounts?.reduce<AccountBalance | undefined>(
+    (best, item) => !best || BigInt(item.available) > BigInt(best.available) ? item : best, undefined,
+  );
+  const alreadyReserved = reservation && reservation.accountId === account?.id ? reservation.amountMinor : 0;
+  const capacity = reservationCapacity(account?.available ?? '0', alreadyReserved);
+  const maximum = capacity < BigInt(pending) ? Number(capacity) : pending;
+  const suggested = reservation?.amountMinor ?? maximum;
+  const [amount, setAmount] = useState<string>();
+  const amountValue = amount ?? (suggested > 0 ? minorInput(suggested, currency) : '');
+  const amountMinor = parseMinor(amountValue, currency);
   const [transferId, setTransfer] = useState(reservation?.transferId ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const amountMinor = parseMinor(amount, currency);
     if (!account || !amountMinor || amountMinor > pending) {
       return setError('Ingresá un importe mayor a cero que no supere lo que falta pagar.');
     }
+    if (amountMinor > maximum) {
+      return setError(maximum > 0
+        ? 'Para este pago podés reservar hasta ' + money(maximum, currency) + ' en ' + account.name + '.'
+        : account.name + ' tiene el saldo libre agotado para este pago. Elegí otra cuenta.');
+    }
     setBusy(true);
     setError('');
+    setAccount(account.id);
+    setAmount(amountValue);
     try {
       await api(path, { method: 'PUT', data: { accountId: account.id, amountMinor, transferId: transferId || undefined } });
       done();
-    } catch (error) { setError(message(error)); }
+    } catch (error) {
+      if (error instanceof RequestError && error.code === 'INSUFFICIENT_AVAILABLE') setRevision(value => value + 1);
+      setError(message(error));
+    }
     finally { setBusy(false); }
   }
 
@@ -52,11 +69,25 @@ export function ReservePaymentForm({ name, currency, pending, reservation, path,
         <label>Cuenta<select aria-label="Cuenta" value={account.id} onChange={event => {
           setAccount(event.target.value);
           setTransfer('');
+          setError('');
         }} required>
           {accounts.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>
-        <small>Disponible en esta cuenta {money(account.available, currency)}</small>
-        <label>Importe a reservar<input value={amount} onChange={event => setAmount(event.target.value)} inputMode="decimal" required /></label>
+        <div className="reservation-balances">
+          <small>Saldo registrado {money(account.balance, currency)}</small>
+          {account.reserved !== '0' && <small>Ya reservado en esta cuenta {money(account.reserved, currency)}</small>}
+          {alreadyReserved > 0 && <small>De ese importe, {money(alreadyReserved, currency)} ya está reservado para este pago</small>}
+          <small>Disponible para este pago <strong>{money(maximum, currency)}</strong></small>
+        </div>
+        <label>Importe a reservar<input value={amountValue} onChange={event => {
+          setAmount(event.target.value);
+          setError('');
+        }} inputMode="decimal" required /></label>
+        {maximum > 0 && amountMinor !== null && amountMinor > maximum &&
+          <button type="button" className="text-button" onClick={() => {
+            setAmount(minorInput(maximum, currency));
+            setError('');
+          }}>Usar {money(maximum, currency)}</button>}
         <ReservationTransfer key={account.id} account={account} value={transferId} choose={setTransfer} />
         {error && <p className="notice error" role="alert">{error}</p>}
         <button className="button primary stretch" disabled={busy}>{busy ? 'Guardando…' : 'Guardar reserva'}</button>
