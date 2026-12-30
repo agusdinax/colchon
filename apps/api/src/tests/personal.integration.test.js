@@ -19,7 +19,7 @@ test('personal ledger performs real writes, isolates private data and revokes se
   });
   await Promise.all(models.map(model => model.init()));
   const origin = 'http://localhost:5173';
-  const server = createApp({ origin, production: false, trustProxy: false }).listen(0, '127.0.0.1');
+  const server = createApp({ origin, production: false, testing: true, trustProxy: false }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
   const root = 'http://127.0.0.1:' + server.address().port + '/api';
@@ -243,7 +243,10 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal(settled.otherPaidDate, today);
   assert.equal((await (await request('/transactions?month=' + month, 'GET', undefined, first)).json()).items.filter(item => item.plannedPaymentId === planned.id).length, 1);
   assert.equal((await (await request('/planning/alerts', 'GET', undefined, first)).json()).total, 0);
-  assert.equal((await request(planPath, 'PATCH', plan, first)).status, 409);
+  const editedPaidPlan = await request(planPath, 'PATCH', { ...plan, description: 'Vencimiento corregido' }, first);
+  assert.equal(editedPaidPlan.status, 200);
+  assert.equal((await editedPaidPlan.json()).description, 'Vencimiento corregido');
+  assert.equal((await request(planPath, 'PATCH', { ...plan, totalMinor: plan.totalMinor + 1 }, first)).status, 409);
 
   const cardInput = {
     name: 'Tarjeta de prueba', description: 'Nota privada de la tarjeta', issuer: 'Emisor', lastFour: '1234', currency: 'ARS', closingDay: 20, dueDay: 28,
@@ -370,6 +373,15 @@ test('personal ledger performs real writes, isolates private data and revokes se
   assert.equal(correctedShared.otherPaidMinor, 100000);
   assert.equal((await request(sharedReservePath, 'DELETE', undefined, second)).status, 204);
   assert.equal((await balances(second)).find(item => item.id === recipientSavings.id).reserved, '0');
+  const recipientConversion = receiptPath + '/reservation';
+  assert.equal((await request(recipientConversion, 'POST', { accountId: recipientSavings.id }, first)).status, 404);
+  assert.equal((await request(recipientConversion, 'POST', { accountId: recipientSavings.id }, second)).status, 204);
+  const [sharedReopened] = (await (await request(sharedCardPath, 'GET', undefined, second)).json()).accepted;
+  assert.equal(sharedReopened.ownerStatus, 'PAID');
+  assert.equal(sharedReopened.otherLedgerPaidMinor, 0);
+  assert.equal(sharedReopened.otherPaidMinor, 0);
+  assert.equal(sharedReopened.reservation.amountMinor, 100000);
+  assert.equal((await balances(second)).find(item => item.id === recipientAccount.id).balance, recipientAccount.balance);
 
 
 
@@ -496,10 +508,36 @@ test('personal ledger performs real writes, isolates private data and revokes se
     ...actual, accountId: reserveAccount.id, amountMinor: 1500000,
   }, first)).status, 204);
   assert.equal((await readPlan()).reservation.amountMinor, 1500000);
-  assert.equal((await request(reservablePath + '/pay', 'POST', { ...firstPart, amountMinor: 1500000, requestId: randomUUID() }, first)).status, 200);
+  const lastPart = { ...firstPart, amountMinor: 1500000, requestId: randomUUID() };
+  assert.equal((await request(reservablePath + '/pay', 'POST', lastPart, first)).status, 200);
   assert.equal((await readPlan()).reservation, undefined);
   assert.equal((await readAvailable()).balance, '0');
   assert.equal((await readAvailable()).available, '0');
+  const receiptsBefore = await (await request(reservablePath + '/receipts', 'GET', undefined, first)).json();
+  const lastReceipt = receiptsBefore.find(item => item.id !== reserveReceipt.id);
+  const conversionPath = reservablePath + '/receipts/' + lastReceipt.id + '/reservation';
+  assert.equal((await request(conversionPath, 'POST', { accountId: usd.id }, first)).status, 400);
+  assert.equal((await readPlan()).status, 'PAID');
+  assert.equal((await readAvailable()).balance, '0');
+  const corrections = await Promise.all(Array.from({ length: 2 }, () => request(conversionPath, 'POST', { accountId: reserveAccount.id }, first)));
+  assert.deepEqual(corrections.map(response => response.status), [204, 204]);
+  const reopened = await readPlan();
+  assert.equal(reopened.status, 'PENDING');
+  assert.equal(reopened.paidMinor, 1500000);
+  assert.deepEqual(reopened.reservation, { accountId: reserveAccount.id, amountMinor: 1500000 });
+  const afterConversion = await readAvailable();
+  assert.equal(afterConversion.balance, '1500000');
+  assert.equal(afterConversion.available, '0');
+  assert.equal((await request(reservablePath + '/pay', 'POST', lastPart, first)).status, 409);
+  const editableReceiptPath = reservablePath + '/receipts/' + reserveReceipt.id;
+  assert.equal((await request(editableReceiptPath, 'DELETE', undefined, first)).status, 204);
+  assert.equal((await request(editableReceiptPath, 'DELETE', undefined, first)).status, 204);
+  const afterRemoval = await readPlan();
+  assert.equal(afterRemoval.paidMinor, 0);
+  assert.equal(afterRemoval.paidDate, undefined);
+  assert.equal(afterRemoval.reservation.amountMinor, 1500000);
+  assert.equal((await readAvailable()).available, '1500000');
+  assert.deepEqual(await (await request(reservablePath + '/receipts', 'GET', undefined, first)).json(), []);
 
   const login = await request('/auth/login', 'POST', { email: firstUser.email, password }, first);
   assert.equal(login.status, 200);

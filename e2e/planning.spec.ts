@@ -135,6 +135,28 @@ test('planifica la mitad del alquiler, ve su aviso y registra el pago', async ({
   await expect(page.getByRole('button', { name: 'Ver pago Alquiler' })).toHaveCount(2);
 
   await nav.getByRole('link', { name: 'Planificar' }).click();
+  await page.getByRole('button', { name: 'Pagados', exact: true }).click();
+  await page.getByRole('button', { name: 'Editar Alquiler', exact: true }).click();
+  await page.getByLabel('Descripción').fill('Vencimiento revisado');
+  await page.getByRole('button', { name: 'Guardar gasto planificado' }).click();
+  await expect(page.getByText('Vencimiento revisado')).toBeVisible();
+  await page.getByRole('button', { name: 'Editar mis pagos de Alquiler' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /Editar pago/ }).filter({ hasText: '$325.000' }).click();
+  await page.getByRole('button', { name: 'Convertir en reserva' }).click();
+  await page.getByRole('button', { name: 'Confirmar conversión' }).click();
+  await expect(page.getByText('Reservado $325.000 en Ahorros', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pendientes', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByRole('button', { name: 'Editar mis pagos de Alquiler' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /Editar pago/ }).click();
+  await page.getByRole('button', { name: 'Eliminar pago' }).click();
+  await page.getByRole('button', { name: 'Confirmar eliminación' }).click();
+  await expect(page.getByRole('button', { name: 'Editar mis pagos de Alquiler' })).toHaveCount(0);
+  await expect(page.getByText('Reservado $325.000 en Ahorros', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Registrar pago de Alquiler' }).click();
+  await page.getByRole('button', { name: 'Confirmar pago' }).click();
+  await expect(page.getByText('Reservado $325.000 en Ahorros', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Planificar gasto' }).click();
   await page.getByLabel('Qué tenés que pagar').fill('Servicio propio');
   await page.getByLabel('Importe total').fill('50000');

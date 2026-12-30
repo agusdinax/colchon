@@ -107,7 +107,7 @@ export async function changePlannedPayment(context, id, input) {
   return mongoose.connection.transaction(async session => {
     const record = await PlannedPayment.findOne({ _id: id, spaceId }).session(session);
     if (!record) throw missing();
-    if (record.state !== 'PENDING') throw closed();
+    if (record.state === 'CANCELLED' || (!input && record.state === 'PAID')) throw closed();
     const next = input ? fields(payment) : null;
     if (record.cardId && next && next.currency !== record.currency) {
       throw new ApiError(400, 'CARD_CURRENCY_MISMATCH', 'El resumen tiene que conservar la moneda de la tarjeta.');
@@ -187,36 +187,41 @@ export async function changePaymentReservation(context, id, input, asRecipient =
       const pending = asRecipient ? record.totalMinor - record.shareMinor - (record.otherLedgerPaidMinor ?? 0)
         : record.shareMinor - paidAmount(record);
       if (record.state === 'CANCELLED' || pending <= 0) throw closed();
-      const { accountId, amountMinor, transferId } = input;
-      if (amountMinor > pending) throw new ApiError(400, 'RESERVATION_TOO_LARGE', 'La reserva no puede superar el importe pendiente.');
-      const account = await FinancialAccount.findOneAndUpdate(
-        { _id: accountId, spaceId }, { $inc: { movementRevision: 1 } }, { session },
-      );
-      if (!account || account.currency !== record.currency) {
-        throw new ApiError(400, 'INVALID_RESERVATION_ACCOUNT', 'Elegí una cuenta propia en la moneda del gasto.');
-      }
-      const alreadyReserved = current?.accountId.toString() === accountId ? current.amountMinor : 0;
-      if (amountMinor > alreadyReserved && BigInt(amountMinor) > reservationCapacity(await availableInAccount(account, session), alreadyReserved)) {
-        throw new ApiError(409, 'INSUFFICIENT_AVAILABLE', 'El importe supera lo que queda libre para reservar en esa cuenta.');
-      }
-      if (transferId) {
-        const transfer = await Transaction.findOneAndUpdate(
-          { _id: transferId, spaceId, kind: 'TRANSFER', destinationAccountId: accountId, currency: record.currency, deletedAt: null },
-          { $inc: { reservationRevision: 1 } }, { session },
-        );
-        if (!transfer) throw new ApiError(400, 'INVALID_RESERVATION_TRANSFER', 'Elegí una transferencia que haya llegado a esa cuenta.');
-        const linked = await PaymentReservation.find({ spaceId, transferId, paymentId: { $ne: record._id } }, 'amountMinor').session(session);
-        const assigned = linked.reduce((total, item) => total + BigInt(item.amountMinor), BigInt(amountMinor));
-        if (assigned > BigInt(transfer.amountMinor)) {
-          throw new ApiError(409, 'TRANSFER_ALREADY_RESERVED', 'El importe supera lo que queda de esa transferencia para reservar.');
-        }
-      }
-      await PaymentReservation.updateOne(scope, {
-        $set: { accountId, amountMinor, transferId: transferId ?? null, ...(asRecipient ? { shareId: id } : {}) },
-      }, { upsert: true, session });
+      await savePaymentReservation(scope, record.currency, pending, current, input, asRecipient ? id : undefined, session);
     }
     await audit(session, userId, spaceId, input ? 'planning:reserve' : 'planning:release_reservation', record.id);
   });
+}
+
+async function savePaymentReservation(scope, currency, pending, current, { accountId, amountMinor, transferId }, shareId, session) {
+  if (amountMinor > pending) throw new ApiError(400, 'RESERVATION_TOO_LARGE', 'La reserva no puede superar el importe pendiente.');
+  const account = await FinancialAccount.findOneAndUpdate(
+    { _id: accountId, spaceId: scope.spaceId }, { $inc: { movementRevision: 1 } }, { session },
+  );
+  if (!account || account.currency !== currency) {
+    throw new ApiError(400, 'INVALID_RESERVATION_ACCOUNT', 'Elegí una cuenta propia en la moneda del gasto.');
+  }
+  const alreadyReserved = current?.accountId.toString() === accountId ? current.amountMinor : 0;
+  if (amountMinor > alreadyReserved && BigInt(amountMinor) > reservationCapacity(await availableInAccount(account, session), alreadyReserved)) {
+    throw new ApiError(409, 'INSUFFICIENT_AVAILABLE', 'El importe supera lo que queda libre para reservar en esa cuenta.');
+  }
+  if (transferId) {
+    const transfer = await Transaction.findOneAndUpdate(
+      { _id: transferId, spaceId: scope.spaceId, kind: 'TRANSFER', destinationAccountId: accountId, currency, deletedAt: null },
+      { $inc: { reservationRevision: 1 } }, { session },
+    );
+    if (!transfer) throw new ApiError(400, 'INVALID_RESERVATION_TRANSFER', 'Elegí una transferencia que haya llegado a esa cuenta.');
+    const linked = await PaymentReservation.find({
+      spaceId: scope.spaceId, transferId, paymentId: { $ne: scope.paymentId },
+    }, 'amountMinor').session(session);
+    const assigned = linked.reduce((total, item) => total + BigInt(item.amountMinor), BigInt(amountMinor));
+    if (assigned > BigInt(transfer.amountMinor)) {
+      throw new ApiError(409, 'TRANSFER_ALREADY_RESERVED', 'El importe supera lo que queda de esa transferencia para reservar.');
+    }
+  }
+  await PaymentReservation.updateOne(scope, {
+    $set: { accountId, amountMinor, transferId: transferId ?? null, ...(shareId ? { shareId } : {}) },
+  }, { upsert: true, session });
 }
 
 async function applyPaymentToReservation(scope, amount, session) {
@@ -242,43 +247,62 @@ export async function listPaymentReceipts(context, id, asRecipient = false) {
   return transactions.map(receiptView);
 }
 
-export async function editPaymentReceipt(context, id, receiptId, input, asRecipient = false) {
+export async function changePaymentReceipt(context, id, receiptId, { mode, input }, asRecipient = false) {
   const { spaceId, userId, today } = context;
-  if (input.date > today) throw new ApiError(400, 'FUTURE_PAYMENT', 'Ingresá la fecha del pago realizado.');
+  if (mode === 'edit' && input.date > today) throw new ApiError(400, 'FUTURE_PAYMENT', 'Ingresá la fecha del pago realizado.');
   await mongoose.connection.transaction(async session => {
     const record = await paymentPlan(context, id, asRecipient, session);
-    if (record.state === 'CANCELLED') throw closed();
-    const filter = { spaceId, plannedPaymentId: record._id, deletedAt: null };
-    const receipt = await Transaction.findOne({ ...filter, _id: receiptId }).session(session);
+    const scope = { spaceId, plannedPaymentId: record._id };
+    const receipt = await Transaction.findOne({ ...scope, _id: receiptId }).session(session);
     if (!receipt) throw missing();
+    if (receipt.deletedAt) {
+      if (mode === 'delete' && !receipt.convertedReservationAccountId) return;
+      if (mode === 'reserve' && receipt.convertedReservationAccountId?.toString() === input.accountId) return;
+      throw new ApiError(409, 'RECEIPT_REMOVED', 'Este pago ya se quitó. Actualizá el historial.');
+    }
+    if (record.state === 'CANCELLED') throw closed();
 
     const previous = asRecipient ? record.otherLedgerPaidMinor ?? 0 : paidAmount(record);
     const target = asRecipient ? record.totalMinor - record.shareMinor : record.shareMinor;
-    const difference = input.amountMinor - receipt.amountMinor;
+    const difference = (mode === 'edit' ? input.amountMinor : 0) - receipt.amountMinor;
     const paid = previous + difference;
-    if (paid > target) throw new ApiError(400, 'INVALID_PAYMENT_AMOUNT', 'El total pagado no puede superar tu parte.');
-    const currency = await validateReferences(spaceId, { ...input, kind: 'EXPENSE' }, session);
-    if (currency !== record.currency) throw new ApiError(400, 'CURRENCY_MISMATCH', 'Elegí una cuenta con la misma moneda que el gasto.');
+    if (paid < 0 || paid > target) throw new ApiError(400, 'INVALID_PAYMENT_AMOUNT', 'El total pagado debe estar entre cero y tu parte.');
 
-    receipt.set(input);
+    if (mode === 'edit') {
+      const currency = await validateReferences(spaceId, { ...input, kind: 'EXPENSE' }, session);
+      if (currency !== record.currency) throw new ApiError(400, 'CURRENCY_MISMATCH', 'Elegí una cuenta con la misma moneda que el gasto.');
+      receipt.set(input);
+    } else {
+      receipt.deletedAt = new Date();
+      if (mode === 'reserve') receipt.convertedReservationAccountId = input.accountId;
+    }
     await receipt.save({ session });
-    const latest = await Transaction.findOne(filter).sort({ date: -1, _id: -1 }).session(session);
+    const latest = await Transaction.findOne({ ...scope, deletedAt: null }).sort({ date: -1, _id: -1 }).session(session);
     if (asRecipient) {
       const reported = otherPaidAmount(record);
       const manual = reported > previous;
       record.set({
         otherLedgerPaidMinor: paid, otherPaidMinor: manual ? Math.max(reported, paid) : paid,
-        otherPaidDate: manual && reported > paid ? record.otherPaidDate : latest.date,
+        otherPaidDate: manual && reported > paid ? record.otherPaidDate : latest?.date,
       });
     } else {
-      record.set({ paidMinor: paid, paidDate: latest.date, state: paid === target ? 'PAID' : 'PENDING' });
+      record.set({ paidMinor: paid, paidDate: latest?.date, transactionId: latest?._id, state: paid === target ? 'PAID' : 'PENDING' });
     }
     // Serialize edits with new payments, other edits and access removal.
     record.sharingRevision = (record.sharingRevision ?? 0) + 1;
     await record.save({ session });
-    await applyPaymentToReservation({ spaceId, paymentId: record._id }, difference, session);
-    await audit(session, userId, spaceId, 'transactions:update', receipt.id);
-    await audit(session, userId, record.spaceId, 'planning:edit_payment', record.id);
+    const reservationScope = { spaceId, paymentId: record._id };
+    if (mode === 'reserve') {
+      const current = await PaymentReservation.findOne(reservationScope).session(session);
+      await savePaymentReservation(reservationScope, record.currency, target - paid, current, {
+        accountId: input.accountId, amountMinor: receipt.amountMinor + (current?.amountMinor ?? 0),
+      }, asRecipient ? id : undefined, session);
+    } else if (mode === 'edit') {
+      await applyPaymentToReservation(reservationScope, difference, session);
+    }
+    await audit(session, userId, spaceId, mode === 'edit' ? 'transactions:update' : 'transactions:delete', receipt.id);
+    const event = { edit: 'planning:edit_payment', delete: 'planning:remove_payment', reserve: 'planning:convert_payment_to_reservation' };
+    await audit(session, userId, record.spaceId, event[mode], record.id);
   });
 }
 
@@ -288,7 +312,7 @@ export async function recordPlannedPayment({ spaceId, userId, today }, id, { req
     const record = await paymentPlan({ spaceId, userId }, id, asRecipient, session);
     const reservationScope = { spaceId, paymentId: record._id };
     const currentView = async () => paymentView(record, today, asRecipient ? undefined : await PaymentReservation.findOne(reservationScope).session(session));
-    const matches = transaction => transaction?.plannedPaymentId?.toString() === record.id
+    const matches = transaction => !transaction?.deletedAt && transaction?.plannedPaymentId?.toString() === record.id
       && transaction.accountId.toString() === input.accountId
       && (transaction.categoryId?.toString() ?? null) === input.categoryId && transaction.date === input.date;
     if (requestId) {

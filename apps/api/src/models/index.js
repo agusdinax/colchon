@@ -43,6 +43,7 @@ export const Transaction = model('Transaction', {
   spaceId: ref, authorId: ref, accountId: ref, destinationAccountId: objectId, categoryId: objectId, kind: String,
   currency: String, amountMinor: Number, date: String, description: String,
   requestId: { type: String, required: true }, requestFingerprint: String, plannedPaymentId: objectId, reservationRevision: Number, deletedAt: Date,
+  convertedReservationAccountId: objectId,
 }, [
   [{ spaceId: 1, requestId: 1 }, { unique: true }],
   [{ spaceId: 1, deletedAt: 1, date: -1, _id: -1 }],

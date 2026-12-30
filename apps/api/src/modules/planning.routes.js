@@ -5,7 +5,7 @@ import mongoose from 'mongoose';
 import { PaymentReservation, PlannedPayment, PlanningShare } from '../models/index.js';
 import { validate } from '../middleware/errors.js';
 import {
-  changeOtherPayment, changePaymentReservation, changePlannedPayment, createPlannedPayment, dateInZone, editPaymentReceipt, listPaymentReceipts, MONTHLY_PAYMENT_LIMIT, paymentView,
+  changeOtherPayment, changePaymentReceipt, changePaymentReservation, changePlannedPayment, createPlannedPayment, dateInZone, listPaymentReceipts, MONTHLY_PAYMENT_LIMIT, paymentView,
   paymentsInMonth, recordPlannedPayment, REMINDER_DAYS,
 } from '../services/planning.js';
 import { getPlanningMonths, getSentPlanning, getSharedPlanning, invite, respondToShare, revokeShare, shareForOwner } from '../services/planning-sharing.js';
@@ -20,6 +20,7 @@ const payment = z.strictObject({
 const amount = z.number().int().positive().max(MAX_MINOR);
 const reservation = z.strictObject({ accountId: ID, amountMinor: amount, transferId: ID.optional() });
 const receipt = z.strictObject({ accountId: ID, categoryId: optionalCategory, date: DATE, amountMinor: amount });
+const convertReceipt = z.strictObject({ accountId: ID });
 const pay = receipt.extend({ amountMinor: amount.optional(), requestId: z.uuid().optional() })
   .refine(input => input.amountMinor === undefined || input.requestId !== undefined);
 const context = req => ({
@@ -80,8 +81,18 @@ export function planningRoutes(sessions) {
       res.json(await listPaymentReceipts(context(req), validate(ID, req.params.id), recipient));
     });
     router.patch(path + '/:receiptId', async (req, res) => {
-      await editPaymentReceipt(context(req), validate(ID, req.params.id), validate(ID, req.params.receiptId),
-        validate(receipt, req.body), recipient);
+      await changePaymentReceipt(context(req), validate(ID, req.params.id), validate(ID, req.params.receiptId),
+        { mode: 'edit', input: validate(receipt, req.body) }, recipient);
+      res.sendStatus(204);
+    });
+    router.delete(path + '/:receiptId', async (req, res) => {
+      await changePaymentReceipt(context(req), validate(ID, req.params.id), validate(ID, req.params.receiptId),
+        { mode: 'delete' }, recipient);
+      res.sendStatus(204);
+    });
+    router.post(path + '/:receiptId/reservation', async (req, res) => {
+      await changePaymentReceipt(context(req), validate(ID, req.params.id), validate(ID, req.params.receiptId),
+        { mode: 'reserve', input: validate(convertReceipt, req.body) }, recipient);
       res.sendStatus(204);
     });
   }
