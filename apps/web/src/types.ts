@@ -2,6 +2,7 @@ import type { ACCOUNT_ICONS, CATEGORY_ICONS } from '../../../packages/domain/cat
 
 export type Currency = 'ARS' | 'USD' | 'USDT';
 export type Kind = 'INCOME' | 'EXPENSE';
+export type MovementKind = Kind | 'TRANSFER';
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type AccountKind = 'CASH' | 'BANK' | 'WALLET' | 'OTHER';
 export interface User {
@@ -26,8 +27,9 @@ export interface AccountBalance extends Account { balance: string }
 export type CategoryIcon = typeof CATEGORY_ICONS[number];
 export interface Category { id: string; name: string; kind: Kind; icon: CategoryIcon }
 export interface MovementInput {
-  kind: Kind;
+  kind: MovementKind;
   accountId: string;
+  destinationAccountId?: string;
   categoryId: string | null;
   amountMinor: number;
   description: string;

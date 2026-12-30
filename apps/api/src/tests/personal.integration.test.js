@@ -380,6 +380,52 @@ test('personal ledger performs real writes, isolates private data and revokes se
   const empty = await (await request('/accounts', 'POST', destination, first)).json();
   assert.equal((await request('/accounts/' + empty.id, 'DELETE', undefined, first)).status, 204);
 
+  const savings = await (await request('/accounts', 'POST', { ...destination, name: 'Ahorros' }, first)).json();
+  const savingsPath = '/accounts/' + savings.id;
+  const transferDraft = {
+    requestId: randomUUID(), kind: 'TRANSFER', accountId: bank.id, destinationAccountId: savings.id,
+    amountMinor: 20000, date: today, description: 'Pasar a ahorros',
+  };
+  const dashboardBeforeTransfer = await (await request(dashboardPath, 'GET', undefined, first)).json();
+  for (const [destinationAccountId, status] of [[bank.id, 400], [usd.id, 400], [recipientAccount.id, 404]]) {
+    assert.equal((await request('/transactions', 'POST', { ...transferDraft, destinationAccountId }, first)).status, status);
+  }
+  const transfers = await Promise.all(Array.from({ length: 3 }, () => request('/transactions', 'POST', transferDraft, first)));
+  assert.deepEqual(transfers.map(response => response.status), [201, 201, 201]);
+  const transferred = await Promise.all(transfers.map(response => response.json()));
+  const [transfer] = transferred;
+  assert.deepEqual(transferred, [transfer, transfer, transfer]);
+  assert.equal(transfer.destinationAccountId, savings.id);
+  const dashboardAfterTransfer = await (await request(dashboardPath, 'GET', undefined, first)).json();
+  for (const field of ['balance', 'expense', 'income', 'plannedPaid', 'expensesByCategory', 'incomeByCategory']) {
+    assert.deepEqual(dashboardAfterTransfer[field], dashboardBeforeTransfer[field]);
+  }
+  assert.equal(dashboardAfterTransfer.recent.filter(item => item.id === transfer.id).length, 1);
+  const savingsTransactions = await (await request('/transactions?kind=TRANSFER&accountId=' + savings.id, 'GET', undefined, first)).json();
+  assert.deepEqual(savingsTransactions.items, [transfer]);
+  const accountBalance = async id => BigInt((await balances(first)).find(item => item.id === id).balance);
+  const bankBeforeTransfer = BigInt(dashboardBeforeTransfer.accounts.find(item => item.id === bank.id).balance);
+  assert.equal(await accountBalance(bank.id), bankBeforeTransfer - 20000n);
+  assert.equal(await accountBalance(savings.id), 20400n);
+  assert.equal((await request(savingsPath, 'PATCH', { ...destination, name: 'Ahorros', currency: 'USD' }, first)).status, 409);
+  assert.equal((await request(savingsPath, 'DELETE', undefined, first)).status, 409);
+  assert.equal((await request(savingsPath + '?moveTo=' + bank.id, 'DELETE', undefined, first)).status, 409);
+  const replacement = await (await request('/accounts', 'POST', { ...destination, name: 'Otros ahorros' }, first)).json();
+  assert.equal((await request(savingsPath + '?moveTo=' + replacement.id, 'DELETE', undefined, first)).status, 204);
+  assert.equal(await accountBalance(replacement.id), 20400n);
+
+  const transferPath = '/transactions/' + transfer.id;
+  const { requestId: transferRequestId, ...transferChange } = transferDraft;
+  const revisedTransfer = await request(transferPath, 'PATCH', {
+    ...transferChange, destinationAccountId: replacement.id, amountMinor: 30000,
+  }, first);
+  assert.equal(revisedTransfer.status, 200);
+  assert.equal(await accountBalance(bank.id), bankBeforeTransfer - 30000n);
+  assert.equal(await accountBalance(replacement.id), 30400n);
+  assert.equal((await request(transferPath, 'DELETE', undefined, first)).status, 204);
+  assert.equal(await accountBalance(bank.id), bankBeforeTransfer);
+  assert.equal(await accountBalance(replacement.id), 400n);
+
   const login = await request('/auth/login', 'POST', { email: firstUser.email, password }, first);
   assert.equal(login.status, 200);
   const rotated = login.headers.get('set-cookie').split(';')[0];

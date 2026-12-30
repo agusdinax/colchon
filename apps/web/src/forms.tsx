@@ -4,7 +4,7 @@ import { api, requestId, localDate, message, minorInput, money } from './client'
 import { EntryIconPicker } from './EntryIconPicker';
 import { Icon } from './icons';
 import { Modal } from './ui';
-import type { Account, AccountKind, Category, Currency, Kind, Movement, User } from './types';
+import type { Account, AccountKind, Category, Currency, Movement, MovementKind, User } from './types';
 
 export const currencies: Currency[] = ['ARS', 'USD', 'USDT'];
 export const accountKinds: Record<AccountKind, string> = { CASH: 'Efectivo', BANK: 'Cuenta bancaria', WALLET: 'Billetera virtual', OTHER: 'Otra cuenta' };
@@ -14,26 +14,36 @@ export function CurrencyOptions() {
 }
 
 export function MovementForm({ accounts, categories, user, initial, original, done, close, duplicate }: {
-  accounts: Account[]; categories: Category[]; user: User; initial: Kind; original?: Movement;
+  accounts: Account[]; categories: Category[]; user: User; initial: MovementKind; original?: Movement;
   done: () => void; close: () => void; duplicate: (movement: Movement) => void;
 }) {
   const [kind, setKind] = useState(original?.kind ?? initial);
   const [accountId, setAccount] = useState(original?.accountId ?? accounts.find(item => item.currency === user.currency)?.id ?? accounts[0]?.id ?? '');
+  const [destinationId, setDestination] = useState(original?.destinationAccountId ?? '');
   const [categoryId, setCategory] = useState(original?.categoryId ?? '');
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const lastRequest = useRef<{ serialized: string; id: string }>(undefined);
-  const account = accounts.find(item => item.id === accountId);
+  const transfer = kind === 'TRANSFER';
+  const accountLabel = transfer ? 'Cuenta de origen' : 'Cuenta';
+  const sourceAccounts = transfer
+    ? accounts.filter(source => accounts.some(target => target.id !== source.id && target.currency === source.currency))
+    : accounts;
+  const account = sourceAccounts.find(item => item.id === accountId) ?? (transfer ? sourceAccounts[0] : undefined);
+  const destinations = transfer ? sourceAccounts.filter(item => item.currency === account?.currency && item.id !== account?.id) : [];
+  const destination = destinations.find(item => item.id === destinationId);
   const filteredCategories = categories.filter(item => item.kind === kind);
   const currentCategory = filteredCategories.some(item => item.id === categoryId) ? categoryId : '';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!account || (transfer && !destination)) return setError('Revisá las cuentas del movimiento.');
     const fields = new FormData(event.currentTarget);
-    const amountMinor = account && parseMinor(String(fields.get('amount')), account.currency);
+    const amountMinor = parseMinor(String(fields.get('amount')), account.currency);
     if (!amountMinor) return setError('Ingresá un importe mayor a cero con los decimales de la moneda.');
-    const data = { accountId, categoryId: currentCategory || null, kind, amountMinor, description: String(fields.get('description')), date: String(fields.get('date')) };
+    const details = { accountId: account.id, kind, amountMinor, description: String(fields.get('description')), date: String(fields.get('date')) };
+    const data = destination ? { ...details, destinationAccountId: destination.id } : { ...details, categoryId: currentCategory || null };
     const serialized = JSON.stringify(data);
     if (lastRequest.current?.serialized !== serialized) lastRequest.current = { serialized, id: requestId() };
     setBusy(true);
@@ -76,20 +86,25 @@ export function MovementForm({ accounts, categories, user, initial, original, do
       <div className="segmented" role="group" aria-label="Tipo de movimiento">
         <button type="button" aria-pressed={kind === 'EXPENSE'} onClick={() => setKind('EXPENSE')}><Icon name="up" size={18} /> Gasto</button>
         <button type="button" aria-pressed={kind === 'INCOME'} onClick={() => setKind('INCOME')}><Icon name="down" size={18} /> Ingreso</button>
+        <button type="button" aria-pressed={transfer} onClick={() => setKind('TRANSFER')}><Icon name="movements" size={18} /> Transferencia</button>
       </div>
       <label>Importe {account?.currency}<input name="amount" inputMode="decimal" required maxLength={21} placeholder="0,00" autoFocus defaultValue={original && minorInput(original.amountMinor, original.currency)} /></label>
-      <label>Categoría {kind === 'EXPENSE' && <small>Opcional</small>}
+      {!transfer && <label>Categoría {kind === 'EXPENSE' && <small>Opcional</small>}
         <select aria-label="Categoría" value={currentCategory} onChange={event => setCategory(event.target.value)} required={kind === 'INCOME'}>
         <option value="">{kind === 'INCOME' ? 'Elegí una categoría' : 'Sin categoría'}</option>
         {filteredCategories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </select></label>}
+      <label>{accountLabel}<select aria-label={accountLabel} value={account?.id ?? ''} onChange={event => setAccount(event.target.value)} required>
+        <option value="" disabled={transfer}>Elegí una cuenta</option>{sourceAccounts.map(item => <option key={item.id} value={item.id}>{item.name} · {item.currency}</option>)}
       </select></label>
-      <label>Cuenta<select aria-label="Cuenta" value={accountId} onChange={event => setAccount(event.target.value)} required>
-        <option value="">Elegí una cuenta</option>{accounts.map(item => <option key={item.id} value={item.id}>{item.name} · {item.currency}</option>)}
-      </select></label>
+      {transfer && <label>Cuenta de destino<select aria-label="Cuenta de destino" value={destination?.id ?? ''} onChange={event => setDestination(event.target.value)} required>
+        <option value="">Elegí una cuenta</option>{destinations.map(item => <option key={item.id} value={item.id}>{item.name} · {item.currency}</option>)}
+      </select></label>}
+      {transfer && !sourceAccounts.length && <p className="notice">Necesitás dos cuentas de la misma moneda para transferir.</p>}
       <label>Fecha<input type="date" name="date" min="2000-01-01" max="2099-12-31" required defaultValue={original?.id ? original.date : localDate(user.timeZone)} /></label>
       <label>Descripción <small>Opcional</small><input name="description" maxLength={120} defaultValue={original?.description} /></label>
       {error && <p className="notice error" role="alert">{error}</p>}
-      <button className="button primary stretch" disabled={busy}>{busy ? 'Guardando…' : 'Guardar movimiento'}</button>
+      <button className="button primary stretch" disabled={busy || (transfer && !sourceAccounts.length)}>{busy ? 'Guardando…' : 'Guardar movimiento'}</button>
       {original?.id && <div className="form-actions">
         <button className="text-button" type="button" disabled={busy} onClick={() => duplicate(original)}>Duplicar</button>
         <button className="text-button danger-text" type="button" disabled={busy} onClick={() => { setError(''); setConfirming(true); }}>Eliminar</button>

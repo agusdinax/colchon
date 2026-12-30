@@ -6,6 +6,7 @@ export const ID = z.string().regex(/^[a-f0-9]{24}$/);
 export const optionalCategory = ID.nullable().default(null);
 export const CURRENCY = z.enum(['ARS', 'USD', 'USDT']);
 export const KIND = z.enum(['INCOME', 'EXPENSE']);
+export const MOVEMENT_KIND = z.enum([...KIND.options, 'TRANSFER']);
 export const MONTH = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/);
 export const DATE = z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).refine(value => {
   const parsed = new Date(value);
@@ -40,8 +41,16 @@ export const paymentSplitFields = {
   payWith: z.string().trim().max(80),
   otherMinor: z.number().int().min(1).max(MAX_MINOR).optional(),
 };
-export const movement = z.strictObject({
+const ledgerMovement = z.strictObject({
   accountId: ID, categoryId: optionalCategory, kind: KIND, amountMinor: z.number().int().min(1).max(MAX_MINOR),
   date: DATE, description: z.string().trim().max(120),
 }).refine(input => input.kind === 'EXPENSE' || input.categoryId !== null, { path: ['categoryId'] });
-export const newMovement = movement.safeExtend({ requestId: z.uuid() });
+const transfer = z.strictObject({
+  accountId: ID, destinationAccountId: ID, kind: z.literal('TRANSFER'),
+  amountMinor: ledgerMovement.shape.amountMinor, date: DATE, description: ledgerMovement.shape.description,
+}).refine(input => input.accountId !== input.destinationAccountId, { path: ['destinationAccountId'] });
+export const movement = z.union([ledgerMovement, transfer]);
+export const newMovement = z.union([
+  ledgerMovement.safeExtend({ requestId: z.uuid() }),
+  transfer.safeExtend({ requestId: z.uuid() }),
+]);

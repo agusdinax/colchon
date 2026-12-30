@@ -5,12 +5,12 @@ import { accountKinds, CurrencyOptions } from './forms';
 import { Icon } from './icons';
 import { MonthPicker } from './MonthPicker';
 import { Empty, MovementList, Notice } from './ui';
-import type { Account, AccountBalance, Category, Currency, Cursor, Kind, Movement, MovementPage, Profile, SessionInfo, User } from './types';
+import type { Account, AccountBalance, Category, Currency, Cursor, Movement, MovementKind, MovementPage, Profile, SessionInfo, User } from './types';
 
 export function MovementsPage({ categories, accounts, edit, add, revision, currentMonth }: {
   categories: Category[]; accounts: Account[]; edit: (item: Movement) => void; add: () => void; revision: number; currentMonth: string;
 }) {
-  const [kind, setKind] = useState<Kind | 'PLANNED' | ''>('');
+  const [kind, setKind] = useState<MovementKind | 'PLANNED' | ''>('');
   const [currency, setCurrency] = useState<Currency | ''>('');
   const [month, setMonth] = useState(currentMonth);
   const params = new URLSearchParams();
@@ -36,6 +36,7 @@ export function MovementsPage({ categories, accounts, edit, add, revision, curre
         <label>Tipo<select value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
           <option value="">Todos</option><option value="INCOME">Ingresos</option><option value="EXPENSE">Gastos generales</option>
           <option value="PLANNED">Pagos planificados</option>
+          <option value="TRANSFER">Transferencias</option>
         </select></label>
         <label>Moneda<select value={currency} onChange={event => setCurrency(event.target.value as Currency | '')}>
           <option value="">Todas</option><CurrencyOptions />
@@ -76,8 +77,8 @@ function MovementResults({ query, categories, accounts, edit, add }: { query: st
   </>;
 }
 
-export function AccountsPage({ revision, refresh, add, editAccount }: {
-  revision: number; refresh: () => void; add: () => void; editAccount: (account: Account) => void;
+export function AccountsPage({ revision, refresh, add, transfer, editAccount }: {
+  revision: number; refresh: () => void; add: () => void; transfer: () => void; editAccount: (account: Account) => void;
 }) {
   const resource = useResource<AccountBalance[]>('/accounts/balances', revision);
   return <>
@@ -85,6 +86,7 @@ export function AccountsPage({ revision, refresh, add, editAccount }: {
       <div><h1>Mis cuentas</h1><p>Consultá el saldo registrado en cada cuenta.</p></div>
       <div className="credit-card-actions">
         <Link className="button neutral" to="/tarjetas"><Icon name="card" size={18} /> Tarjetas</Link>
+        <button className="button neutral" onClick={transfer}><Icon name="movements" size={18} /> Transferir</button>
         <button className="button neutral" onClick={add}><Icon name="plus" size={18} /> Nueva cuenta</button>
       </div>
     </header>

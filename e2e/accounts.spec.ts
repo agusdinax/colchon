@@ -72,4 +72,31 @@ test('actualiza el saldo de la cuenta y permite cambiar su icono', async ({ page
   await dialog.getByRole('button', { name: 'Trasladar movimientos y eliminar' }).click();
   await expect(balance).toContainText('$9.750');
   await expect(page.getByRole('heading', { name: 'Banco nuevo' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Nueva cuenta' }).click();
+  await dialog.getByLabel('Nombre', { exact: true }).fill('Ahorros');
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  const savings = page.getByRole('article').filter({ has: page.getByRole('heading', { name: 'Ahorros', exact: true }) });
+  await expect(savings).toBeVisible();
+
+  await page.getByRole('button', { name: 'Transferir', exact: true }).click();
+  await dialog.getByLabel('Cuenta de origen').selectOption({ label: 'Efectivo · ARS' });
+  await dialog.getByLabel('Cuenta de destino').selectOption({ label: 'Ahorros · ARS' });
+  await dialog.getByLabel('Importe ARS').fill('2500');
+  await dialog.getByLabel('Descripción').fill('Guardar en ahorros');
+  await dialog.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(balance).toContainText('$7.250');
+  await expect(savings.locator('.account-card-balance')).toContainText('$2.500');
+
+  await navigation.getByRole('link', { name: 'Inicio' }).click();
+  await expect(page.getByRole('article').filter({ hasText: 'Gastos generales' })).toContainText('$15.250');
+  await expect(page.getByRole('article').filter({ hasText: 'Ingresos del mes' })).toContainText('$25.000');
+  await navigation.getByRole('link', { name: 'Movimientos' }).click();
+  await page.getByLabel('Tipo').selectOption({ label: 'Transferencias' });
+  const transfer = page.getByRole('button', { name: 'Editar Guardar en ahorros' });
+  await expect(transfer).toHaveAccessibleDescription('Desde Efectivo a Ahorros');
+  await transfer.click();
+  await dialog.getByLabel('Importe ARS').fill('3000');
+  await dialog.getByRole('button', { name: 'Guardar movimiento' }).click();
+  await expect(transfer).toContainText('$3.000');
 });

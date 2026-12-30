@@ -5,11 +5,12 @@ import { FinancialAccount, Category, Transaction } from '../models/index.js';
 import { ApiError, validate } from '../middleware/errors.js';
 import { accountView, categoryView, changeMovement, createMovement, dashboard, listAccountBalances, movementView } from '../services/ledger.js';
 import { audit } from '../services/security.js';
-import { account, accountIcon, category, categoryIcon, CURRENCY, ID, KIND, MONTH, movement, newMovement } from './validation.js';
+import { account, accountIcon, category, categoryIcon, CURRENCY, ID, MONTH, MOVEMENT_KIND, movement, newMovement } from './validation.js';
 
 const context = req => ({ spaceId: req.space._id, userId: req.user.id });
 const pageSize = 50;
 const accountLimit = 250;
+const accountSides = accountId => [{ accountId }, { destinationAccountId: accountId }];
 
 export function ledgerRoutes(sessions) {
   const router = Router();
@@ -41,7 +42,7 @@ export function ledgerRoutes(sessions) {
       const record = await FinancialAccount.findOne({ _id: id, spaceId: req.space.id }).session(session);
       if (!record) throw new ApiError(404, 'NOT_FOUND', 'La cuenta no está disponible.');
       if (input.currency && input.currency !== record.currency && await Transaction.exists({
-        spaceId: req.space.id, accountId: id, deletedAt: null,
+        spaceId: req.space.id, deletedAt: null, $or: accountSides(id),
       }).session(session)) {
         throw new ApiError(409, 'ACCOUNT_IN_USE', 'No podés cambiar la moneda de una cuenta con movimientos.');
       }
@@ -59,14 +60,21 @@ export function ledgerRoutes(sessions) {
     await mongoose.connection.transaction(async session => {
       const record = await FinancialAccount.findOneAndDelete({ _id: id, spaceId }, { session });
       if (!record) throw new ApiError(404, 'NOT_FOUND', 'La cuenta no está disponible.');
-      const scope = { spaceId, accountId: id, deletedAt: null };
+      const scope = { spaceId, deletedAt: null };
       if (moveTo) {
         const destination = await FinancialAccount.findOneAndUpdate(
           { _id: moveTo, spaceId, currency: record.currency }, { $inc: { movementRevision: 1 } }, { session }
         );
         if (!destination) throw new ApiError(409, 'INVALID_DESTINATION', 'Elegí otra cuenta de la misma moneda.');
-        await Transaction.updateMany(scope, { $set: { accountId: destination._id } }, { session });
-      } else if (await Transaction.exists(scope).session(session)) {
+        if (await Transaction.exists({ ...scope, $or: [
+          { accountId: id, destinationAccountId: moveTo },
+          { accountId: moveTo, destinationAccountId: id },
+        ] }).session(session)) {
+          throw new ApiError(409, 'TRANSFER_DESTINATION_IN_USE', 'Hay una transferencia entre esas cuentas. Elegí otra cuenta para trasladar los movimientos.');
+        }
+        await Transaction.updateMany({ ...scope, accountId: id }, { $set: { accountId: destination._id } }, { session });
+        await Transaction.updateMany({ ...scope, destinationAccountId: id }, { $set: { destinationAccountId: destination._id } }, { session });
+      } else if (await Transaction.exists({ ...scope, $or: accountSides(id) }).session(session)) {
         throw new ApiError(409, 'ACCOUNT_IN_USE', 'Hay movimientos en esta cuenta. Elegí otra cuenta de la misma moneda o creá una antes de eliminarla.');
       }
       await audit(session, req.user.id, spaceId, 'accounts:delete', record.id);
@@ -101,13 +109,14 @@ export function ledgerRoutes(sessions) {
   });
   router.get('/transactions', async (req, res) => {
     const query = validate(z.strictObject({
-      currency: CURRENCY.optional(), month: MONTH.optional(), kind: KIND.optional(),
+      currency: CURRENCY.optional(), month: MONTH.optional(), kind: MOVEMENT_KIND.optional(),
       planned: z.enum(['true', 'false']).optional(),
       accountId: ID.optional(), categoryId: z.union([ID, z.literal('none')]).optional(),
       beforeId: ID.optional(), beforeDate: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/).optional(),
     }).refine(value => Boolean(value.beforeId) === Boolean(value.beforeDate)), req.query);
     const filter = { spaceId: req.space.id, deletedAt: null };
-    for (const key of ['currency', 'kind', 'accountId']) if (query[key]) filter[key] = query[key];
+    for (const key of ['currency', 'kind']) if (query[key]) filter[key] = query[key];
+    if (query.accountId) filter.$and = [{ $or: accountSides(query.accountId) }];
     if (query.categoryId) filter.categoryId = query.categoryId === 'none' ? null : query.categoryId;
     if (query.planned) filter.plannedPaymentId = query.planned === 'true' ? { $ne: null } : null;
     if (query.month) filter.date = { $regex: '^' + query.month + '-' };

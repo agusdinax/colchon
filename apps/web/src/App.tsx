@@ -9,7 +9,7 @@ import { MovementForm, SetupForm } from './forms';
 import { Brand, Icon, type IconName } from './icons';
 import { AccountsPage, CategoriesPage, MovementsPage, SettingsPage } from './pages';
 import { AuthScreen, Notice, ThemeContext } from './ui';
-import type { Account, Category, Currency, Kind, Movement, Profile } from './types';
+import type { Account, Category, Currency, Movement, MovementKind, Profile } from './types';
 
 const navigation: { path: string; label: string; icon: IconName; desktopOnly?: boolean }[] = [
   { path: '/', label: 'Inicio', icon: 'home' },
@@ -22,7 +22,7 @@ const navigation: { path: string; label: string; icon: IconName; desktopOnly?: b
   { path: '/perfil', label: 'Mi perfil', icon: 'settings' },
 ];
 
-type ActiveModal = { kind: Kind; original?: Movement; key: string } | { type: 'accounts'; original: Account } | { type: 'categories'; original: Category } | 'accounts' | 'categories';
+type ActiveModal = { kind: MovementKind; original?: Movement; key: string } | { type: 'accounts'; original: Account } | { type: 'categories'; original: Category } | 'accounts' | 'categories';
 
 export function App() {
   const [revision, setRevision] = useState(0);
@@ -57,7 +57,7 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
   const categories = useResource<Category[]>('/categories', revision);
   const resourceError = accounts?.error || categories?.error;
   const refresh = () => setRevision(value => value + 1);
-  const add = (kind: Kind) => setModal({ kind, key: requestId() });
+  const add = (kind: MovementKind) => setModal({ kind, key: requestId() });
   const edit = (item: Movement) => setModal({ kind: item.kind, original: item, key: item.id });
   const finish = () => { setModal(undefined); refresh(); };
 
@@ -109,7 +109,7 @@ function Workspace({ profile, updateProfile, signedOut }: { profile: Profile; up
           <Route path="/movimientos" element={<MovementsPage categories={categories.data} accounts={accounts.data} edit={edit} add={() => add('EXPENSE')} revision={revision} currentMonth={localDate(user.timeZone).slice(0, 7)} />} />
           <Route path="/tarjetas" element={<CardsPage user={user} revision={revision} refresh={refresh} />} />
           <Route path="/cuentas" element={<AccountsPage revision={revision} refresh={refresh}
-            add={() => setModal('accounts')} editAccount={original => setModal({ type: 'accounts', original })} />} />
+            add={() => setModal('accounts')} transfer={() => add('TRANSFER')} editAccount={original => setModal({ type: 'accounts', original })} />} />
           <Route path="/categorias" element={<CategoriesPage categories={categories.data}
             add={() => setModal('categories')} changeIcon={original => setModal({ type: 'categories', original })} />} />
           <Route path="/perfil" element={<><SettingsPage user={user} update={value => { updateProfile(value); setCurrency(value.user.currency); }} />

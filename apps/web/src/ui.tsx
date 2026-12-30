@@ -83,23 +83,30 @@ export function MovementList({ items, categories, accounts, onEdit }: {
   return <ul className="movement-list">
     {items.map(item => {
       const income = item.kind === 'INCOME';
+      const transfer = item.kind === 'TRANSFER';
       const selected = categories.find(entry => entry.id === item.categoryId);
       const planned = Boolean(item.plannedPaymentId);
-      const category = selected?.name ?? (income ? 'Ingreso' : planned ? 'Pago planificado' : 'Gasto');
+      const type = transfer ? 'Transferencia' : planned ? 'Pago planificado' : income ? 'Ingreso' : 'Gasto';
+      const title = item.description || (transfer ? type : selected?.name ?? type);
+      const detail = transfer ? type : planned ? [type, selected?.name].filter(Boolean).join(' · ') : selected?.name ?? 'Sin categoría';
       const account = accountsById.get(item.accountId);
+      const destination = item.destinationAccountId && accountsById.get(item.destinationAccountId);
       const accountLabel = listId + '-account-' + item.id;
       return <li key={item.id}><button onClick={() => onEdit(item)}
-        aria-label={(planned ? 'Ver pago ' : 'Editar ') + (item.description || category)}
-        aria-describedby={account ? accountLabel : undefined}>
-        <span className={'tile ' + (income ? 'lime' : 'lavender')}><Icon name={selected?.icon ?? (income ? 'down' : 'up')} size={18} /></span>
+        aria-label={(planned ? 'Ver pago ' : 'Editar ') + title}
+        aria-describedby={account || transfer ? accountLabel : undefined}>
+        <span className={'tile ' + (income ? 'lime' : 'lavender')}><Icon name={transfer ? 'movements' : selected?.icon ?? (income ? 'down' : 'up')} size={18} /></span>
         <span className="movement-label">
-          <strong>{item.description || category}</strong>
-          <small>{planned && selected && 'Pago planificado · '}{!planned && !item.categoryId ? 'Sin categoría' : category} · {shortDate(item.date)}</small>
-          {account && <small className="movement-account" id={accountLabel}>
+          <strong>{title}</strong>
+          <small>{detail} · {shortDate(item.date)}</small>
+          {transfer ? <small className="movement-account" id={accountLabel}>
+            <Icon name={account?.icon ?? 'wallet'} size={14} />
+            <span>Desde {account?.name ?? 'cuenta de origen'} a {destination ? destination.name : 'cuenta de destino'}</span>
+          </small> : account && <small className="movement-account" id={accountLabel}>
             <Icon name={account.icon} size={14} /><span>{income ? 'Ingresó en ' : 'Desde '}{account.name}</span>
           </small>}
         </span>
-        <strong className={'movement-amount ' + (income ? 'income-text' : '')}>{income ? '+' : '−'}{money(item.amountMinor, item.currency)}</strong>
+        <strong className={'movement-amount ' + (income ? 'income-text' : '')}>{transfer ? '' : income ? '+' : '−'}{money(item.amountMinor, item.currency)}</strong>
         <span className="row-arrow"><Icon name="chevron" size={17} /></span>
       </button></li>;
     })}

@@ -8,22 +8,30 @@ import { audit } from './security.js';
 export const accountView = ({ id, name, currency, openingMinor, kind, icon }) =>
   ({ id, name, currency, openingMinor, kind, icon: icon ?? defaultAccountIcon(kind) });
 export const categoryView = ({ id, name, kind, icon }) => ({ id, name, kind, icon: icon ?? defaultCategoryIcon(name) });
-export const movementView = ({ id, date, accountId, categoryId, description, currency, amountMinor, kind, plannedPaymentId }) =>
-  ({ id, date, accountId: String(accountId), categoryId: categoryId?.toString() ?? null, description, currency, amountMinor, kind, plannedPaymentId: plannedPaymentId?.toString() });
+export const movementView = ({ id, date, accountId, destinationAccountId, categoryId, description, currency, amountMinor, kind, plannedPaymentId }) => ({
+  id, date, accountId: String(accountId), destinationAccountId: destinationAccountId?.toString(),
+  categoryId: categoryId?.toString() ?? null, description, currency, amountMinor, kind, plannedPaymentId: plannedPaymentId?.toString(),
+});
 
 const unavailable = () => new ApiError(404, 'NOT_FOUND', 'El recurso no está disponible.');
 
 export async function validateReferences(spaceId, input, session) {
   // Serialize movement writes with account deletion and currency changes.
-  const account = await FinancialAccount.findOneAndUpdate(
-    { _id: input.accountId, spaceId }, { $inc: { movementRevision: 1 } }, { session }
-  );
-  if (!account) throw unavailable();
+  const accountIds = input.kind === 'TRANSFER' ? [input.accountId, input.destinationAccountId].sort() : [input.accountId];
+  const currencies = new Set();
+  for (const id of accountIds) {
+    const account = await FinancialAccount.findOneAndUpdate(
+      { _id: id, spaceId }, { $inc: { movementRevision: 1 } }, { session }
+    );
+    if (!account) throw unavailable();
+    currencies.add(account.currency);
+  }
+  if (currencies.size > 1) throw new ApiError(400, 'CURRENCY_MISMATCH', 'Elegí dos cuentas de la misma moneda.');
   if (input.categoryId != null) {
     const category = await Category.exists({ _id: input.categoryId, spaceId, kind: input.kind }).session(session);
     if (!category) throw unavailable();
   }
-  return account.currency;
+  return currencies.values().next().value;
 }
 
 export async function createMovement({ spaceId, userId }, { requestId, ...input }) {
@@ -58,7 +66,10 @@ export async function changeMovement({ spaceId, userId }, id, input) {
     if (!existing) throw unavailable();
     if (existing.plannedPaymentId) throw new ApiError(409, 'LINKED_PAYMENT', 'Este movimiento está vinculado a un pago de tu planificación.');
     const update = input
-      ? { ...input, currency: await validateReferences(spaceId, input, session) }
+      ? {
+        ...input, destinationAccountId: input.destinationAccountId ?? null, categoryId: input.categoryId ?? null,
+        currency: await validateReferences(spaceId, input, session),
+      }
       : { deletedAt: new Date() };
     const record = await Transaction.findOneAndUpdate(scoped, update, { returnDocument: 'after', session });
     await audit(session, userId, spaceId, input ? 'transactions:update' : 'transactions:delete', id);
@@ -67,14 +78,23 @@ export async function changeMovement({ spaceId, userId }, id, input) {
 }
 
 async function summarizeAccounts(accounts, scope, session, month) {
+  const accountIds = accounts.map(account => account._id);
   const monthGroup = month ? {
     inMonth: { $eq: [{ $substrBytes: ['$date', 0, 7] }, month] },
     planned: { $ne: [{ $ifNull: ['$plannedPaymentId', null] }, null] },
   } : {};
   const grouped = await Transaction.aggregate([
-    { $match: { ...scope, accountId: { $in: accounts.map(account => account._id) } } },
+    { $match: { ...scope, $or: [{ accountId: { $in: accountIds } }, { destinationAccountId: { $in: accountIds } }] } },
+    { $set: { accountIds: {
+      $cond: [{ $eq: ['$kind', 'TRANSFER'] }, ['$accountId', '$destinationAccountId'], ['$accountId']],
+    } } },
+    { $unwind: { path: '$accountIds', includeArrayIndex: 'accountIndex' } },
+    { $match: { accountIds: { $in: accountIds } } },
     { $group: {
-      _id: { accountId: '$accountId', kind: '$kind', ...monthGroup },
+      _id: {
+        accountId: '$accountIds', kind: '$kind', ...monthGroup,
+        credit: { $or: [{ $eq: ['$kind', 'INCOME'] }, { $eq: ['$accountIndex', 1] }] },
+      },
       total: { $sum: { $toDecimal: '$amountMinor' } },
     } },
   ]).session(session);
@@ -82,18 +102,14 @@ async function summarizeAccounts(accounts, scope, session, month) {
   let income = 0n;
   let expense = 0n;
   let plannedPaid = 0n;
-  for (const { _id: { accountId, kind, inMonth, planned }, total } of grouped) {
+  for (const { _id: { accountId, kind, inMonth, planned, credit }, total } of grouped) {
     const amount = BigInt(total.toString());
     const id = String(accountId);
-    if (kind === 'INCOME') {
-      balances.set(id, balances.get(id) + amount);
-      if (inMonth) income += amount;
-    } else {
-      balances.set(id, balances.get(id) - amount);
-      if (inMonth) {
-        if (planned) plannedPaid += amount;
-        else expense += amount;
-      }
+    balances.set(id, balances.get(id) + (credit ? amount : -amount));
+    if (inMonth && kind === 'INCOME') income += amount;
+    if (inMonth && kind === 'EXPENSE') {
+      if (planned) plannedPaid += amount;
+      else expense += amount;
     }
   }
   return {
@@ -119,7 +135,7 @@ export async function dashboard(spaceId, currency, month) {
     const recent = await Transaction.find({ ...scoped, date: { $regex: '^' + month + '-' } })
       .sort({ date: -1, _id: -1 }).limit(5).session(session);
     const groups = await Transaction.aggregate([
-      { $match: { ...scoped, date: { $regex: '^' + month + '-' }, plannedPaymentId: null } },
+      { $match: { ...scoped, date: { $regex: '^' + month + '-' }, kind: { $in: ['INCOME', 'EXPENSE'] }, plannedPaymentId: null } },
       { $group: { _id: { kind: '$kind', categoryId: { $ifNull: ['$categoryId', null] } }, amount: { $sum: { $toDecimal: '$amountMinor' } }, count: { $sum: 1 } } },
       { $sort: { amount: -1, _id: 1 } },
       { $project: { _id: 0, categoryId: { $toString: '$_id.categoryId' }, kind: '$_id.kind', amount: { $toString: '$amount' }, count: 1 } },
